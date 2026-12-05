@@ -79,6 +79,30 @@ EN = {
     "Rückwand:": "Back wall:",
     "Skadis-Platte:": "Skadis board:",
     "Lüftungsschlitze im Deckel": "Ventilation slots in the lid",
+    "Lage auf der Platte:": "Position on board:",
+    "Standardlage": "default position",
+    "Angeschnittene Langlöcher an offenen Enden": "Partial slots at open ends",
+    "Auch Langlöcher an offenen Enden/Ausgängen, die nicht vollständig ins Teil passen.\nZwei aneinandergesetzte "
+    "Teile ergänzen sich dort zu einem ganzen Langloch.\nHier sitzt kein Verbinder; sie werden mit exportiert.":
+        "Also slots at open ends/outlets that do not fit completely into the part.\nTwo parts placed next to "
+        "each other complete them to a whole slot.\nNo connector sits there; they are included in the export.",
+    "verschoben: ": "shifted: ",
+    "Spalte": "column",
+    "Zeile": "row",
+    "nach links": "to the left",
+    "nach rechts": "to the right",
+    "nach oben": "up",
+    "nach unten": "down",
+    "ganze Spalte/Zeile": "whole column/row",
+    "halbe Spalte/Zeile": "half column/row",
+    "Schrittweite der Pfeilknöpfe": "Step size of the arrow buttons",
+    "Verschiebung zurücksetzen": "Reset shift",
+    "Teil auf der Lochplatte verschieben (ganze oder halbe Spalten/Zeilen) – die Langlöcher wandern im\n"
+    "Teil entsprechend mit. Im Skadis-Raster sind Nachbarspalten um eine Zeile versetzt: eine ganze\n"
+    "Spalte ergibt dasselbe Teil wie eine ganze Zeile.":
+        "Move the part on the pegboard (whole or half columns/rows) – the slots in the part move\n"
+        "accordingly. In the Skadis grid neighbouring columns are offset by one row: a whole column\n"
+        "gives the same part as a whole row.",
     "Maße im Skadis-Raster (Zeilen / Spalten à 20 mm)": "Dimensions in Skadis grid (rows / columns of 20 mm)",
     "Höhe und Länge der Abgänge in Zeilen bzw. Spalten statt in mm.\nTiefe, Rückwand und Kabelöffnungen bleiben in mm.":
         "Height and branch lengths in rows / columns instead of mm.\nDepth, back wall and cable openings stay in mm.",
@@ -223,6 +247,8 @@ EN = {
     "Breite des waagerechten Abgangs (Höhe) zu klein.": "Width of the horizontal branch (height) too small.",
     "Kein Platz für einen Verbinder – Spalten, Höhe oder Länge der Abgänge vergrößern.":
         "No room for a connector – increase columns, height or branch length.",
+    "In dieser Lage auf der Platte ist kein Verbinder möglich – Verschiebung ändern oder Höhe bzw. Spalten vergrößern.":
+        "No room for a connector in this position on the board – change the shift or increase height or columns.",
 
     # --- VR-Ansicht (vr_ansicht.py) -----------------------------------------------------------
     "VR-Ansicht (Spiegel, linkes Auge) – {name}": "VR view (mirror, left eye) – {name}",

@@ -81,7 +81,7 @@ Parameter names and values are German (`kanal` = channel, `gehaeuse` = enclosure
 | Parameter | Meaning |
 |---|---|
 | `--spalten` | Width in Skadis columns (20 mm each; without side walls 0.4 mm narrower → can be placed side by side without gaps, with side walls 2.1 mm wider) |
-| `--hoehe` | Height on the wall in mm (multiples of 20 mm stack without gaps) |
+| `--hoehe` | Height on the wall in mm (multiples of 20 mm stack without gaps). Horizontal channels become 2.1 mm taller – as tall as a vertical channel with the same grid count is wide |
 | `--tiefe` | Depth without lid in mm (min. approx. 17 mm because of the snap mechanism) |
 | `--boden` | Back wall thickness (default 3 mm); at each slot it is thinned to the connector's clamping thickness by a round recess |
 | `--platte` | Thickness of the Skadis pegboard (default 5 mm). Clamping thickness = 6.8 mm shaft − board − 0.1 mm |
@@ -92,6 +92,8 @@ Parameter names and values are German (`kanal` = channel, `gehaeuse` = enclosure
 | `--laenge-waagerecht` | Elbow/T-piece/cross: length of the horizontal branches in mm (default 20) |
 | `--kabel` | Cable opening at the back-wall side of a wall: `wall:WIDTHxHEIGHT[@position]` (wall: `unten`, `oben`, `links`, `rechts`), can be repeated |
 | `--lueftung` | Ventilation slots in the lid |
+| `--angeschnitten` | also partial slots at open ends/outlets (no connector) – two parts placed next to each other complete them to a whole slot |
+| `--versatz-x`, `--versatz-y` | Move the part on the pegboard, mm (+ = right/up; 10 = half, 20 = whole column or row) – the slots in the part move along. A whole column gives the same as a whole row, because neighbouring columns in the Skadis grid are offset by one row |
 | `--name`, `--ordner` | File name / output folder (default `ausgabe/`) |
 
 ## Elbow, T-piece and cross
@@ -101,8 +103,8 @@ They connect vertical and horizontal channels. Each open side has a **branch**:
 | Setting | Meaning |
 |---|---|
 | Width vert. branch | `--spalten` – as wide as a vertical channel with the same number of columns (columns × 20 + 2.1 mm) |
-| Width horiz. branch | `--hoehe` – as high as a horizontal channel of the same height |
-| Length vert. branches | from the top/bottom edge of the horizontal branch |
+| Width horiz. branch | `--hoehe` – as high as a horizontal channel of the same height (height + 2.1 mm) |
+| Length vert. branches | from the grid edge of the horizontal branch (its 1.05 mm wall allowance does not count) |
 | Length horiz. branches | from the grid edge of the vertical branch (its 1.25 mm side-wall allowance does not count) |
 
 With lengths in **multiples of 20 mm** the next channel joins on the Skadis grid (0.4 mm gap as with the
@@ -130,7 +132,9 @@ Assembly:
 Around each slot a round recess (Ø 18.1 mm) is cut down to the clamping thickness. It always lies entirely
 within the walls – the walls stay solid everywhere. For this, parts with side walls (enclosure, vertical
 channel) are 1.25 mm wider than the grid on each side (width = columns × 20 + 2.1 mm) and therefore cannot
-sit in directly adjacent columns. At top/bottom the slots keep a corresponding distance from the wall.
+sit in directly adjacent columns. Horizontal channels (and the horizontal branch of elbows/T-pieces/crosses)
+are correspondingly 2.1 mm taller, i.e. exactly as wide as a vertical channel with the same grid count.
+In enclosures the slots keep a corresponding distance from the top/bottom wall.
 
 Both STEP files are already in print orientation (printable without supports).
 Fine dimensions (snap bead, tongue thickness, clearance, slot tolerance) are at the top of `skadis.py`.

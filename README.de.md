@@ -78,7 +78,7 @@ links, Spiegelfenster schließen oder den Knopf noch einmal drücken.
 | Parameter | Bedeutung |
 |---|---|
 | `--spalten` | Breite in Skadis-Spalten (20 mm je Spalte; ohne Seitenwände 0,4 mm schmaler → lückenlos aneinander setzbar, mit Seitenwänden 2,1 mm breiter) |
-| `--hoehe` | Höhe an der Wand in mm (Vielfache von 20 mm passen lückenlos übereinander) |
+| `--hoehe` | Höhe an der Wand in mm (Vielfache von 20 mm passen lückenlos übereinander). Waagerechte Kanäle werden 2,1 mm höher – so hoch, wie ein senkrechter Kanal mit gleicher Rasterzahl breit ist |
 | `--tiefe` | Aufbautiefe ohne Deckel in mm (min. ca. 17 mm wegen Klickmechanik) |
 | `--boden` | Stärke der Rückwand (Standard 3 mm); an jedem Langloch wird sie per runder Mulde auf die Klemmdicke des Verbinders gedünnt |
 | `--platte` | Dicke der Skadis-Lochplatte (Standard 5 mm). Klemmdicke = 6,8 mm Steg − Platte − 0,1 mm |
@@ -89,6 +89,8 @@ links, Spiegelfenster schließen oder den Knopf noch einmal drücken.
 | `--laenge-waagerecht` | Winkel/T-Stück/Kreuzung: Länge der waagerechten Abgänge in mm (Standard 20) |
 | `--kabel` | Kabelöffnung an der Rückwand-Seite einer Wand: `wand:BreitexHöhe[@Position]` (Wand: `unten`, `oben`, `links`, `rechts`), mehrfach möglich |
 | `--lueftung` | Lüftungsschlitze im Deckel |
+| `--angeschnitten` | zusätzlich unvollständige Langlöcher an offenen Enden/Ausgängen (ohne Verbinder) – zwei aneinandergesetzte Teile ergänzen sich dort zu einem ganzen Langloch |
+| `--versatz-x`, `--versatz-y` | Teil auf der Lochplatte verschieben, mm (+ = rechts/oben; 10 = halbe, 20 = ganze Spalte bzw. Zeile) – die Langlöcher wandern im Teil mit. Eine ganze Spalte ergibt dasselbe wie eine ganze Zeile, da Nachbarspalten im Skadis-Raster um eine Zeile versetzt sind |
 | `--name`, `--ordner` | Dateiname / Ausgabeordner (Standard `ausgabe/`) |
 
 ## Winkel, T-Stück und Kreuzung
@@ -98,8 +100,8 @@ Verbinden senkrechte und waagerechte Kanäle. Jede offene Seite hat einen **Abga
 | Einstellung | Bedeutung |
 |---|---|
 | Breite senkr. Abgang | `--spalten` – so breit wie ein senkrechter Kanal mit gleicher Spaltenzahl (Spalten × 20 + 2,1 mm) |
-| Breite waagr. Abgang | `--hoehe` – so hoch wie ein waagerechter Kanal gleicher Höhe |
-| Länge senkr. Abgänge | ab Ober-/Unterkante des waagerechten Abgangs |
+| Breite waagr. Abgang | `--hoehe` – so hoch wie ein waagerechter Kanal gleicher Höhe (Höhe + 2,1 mm) |
+| Länge senkr. Abgänge | ab Rasterkante des waagerechten Abgangs (dessen Wand-Zugabe von 1,05 mm zählt nicht mit) |
 | Länge waagr. Abgänge | ab Rasterkante des senkrechten Abgangs (dessen Seitenwand-Zugabe von 1,25 mm zählt nicht mit) |
 
 Mit Längen in **Vielfachen von 20 mm** schließt der nächste Kanal im Skadis-Raster an (0,4 mm Fuge wie
@@ -127,8 +129,9 @@ Montage:
 Um jedes Langloch ist ein runder Freiraum (Ø 18,1 mm) bis auf die Klemmdicke ausgespart. Er liegt immer
 ganz innerhalb der Wände – die Wände bleiben überall voll. Dafür sind Teile mit Seitenwänden (Gehäuse,
 senkrechter Kanal) je Seite 1,25 mm breiter als das Raster (Breite = Spalten × 20 + 2,1 mm) und können
-deshalb nicht in direkt benachbarten Spalten nebeneinander sitzen. Oben/unten halten die Langlöcher
-entsprechend Abstand zur Wand.
+deshalb nicht in direkt benachbarten Spalten nebeneinander sitzen. Waagerechte Kanäle (und der waagerechte
+Abgang der Abzweige) sind entsprechend 2,1 mm höher, also genauso breit wie ein senkrechter Kanal mit
+gleicher Rasterzahl. Beim Gehäuse halten die Langlöcher oben/unten entsprechend Abstand zur Wand.
 
 Beide STEP-Dateien liegen schon in Drucklage (ohne Stützen druckbar).
 Feinmaße (Rastwulst, Zungendicke, Spiel, Langloch-Toleranz) stehen oben in `skadis.py`.

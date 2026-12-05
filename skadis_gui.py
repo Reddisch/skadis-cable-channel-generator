@@ -148,6 +148,30 @@ def actors(v, t, farbe, opacity=1.0, kanten=True):
     return result
 
 
+def kanonischer_versatz(vx, vy):
+    """Gleichwertige Verschiebungen zusammenfassen (ganze Spalte = ganze Zeile, zwei Zeilen = Standard) und die
+    kürzeste wählen; ist die gewünschte selbst schon die kürzeste, bleibt sie (Anzeige wie geklickt)."""
+    ziel = skadis.loch_versatz(vx, vy)
+    if ziel == (0.0, 0.0):
+        return 0.0, 0.0
+    kand = [(float(a), float(b)) for a in range(-20, 21, 10) for b in range(-30, 31, 10)
+            if skadis.loch_versatz(a, b) == ziel]
+    if not kand:        # krumme Werte (nur per Hand in den Einstellungen möglich)
+        return vx, vy
+    laenge = lambda c: (abs(c[0]) + abs(c[1]), abs(c[0]))   # noqa: E731
+    best = min(kand, key=laenge)
+    return (vx, vy) if laenge((vx, vy))[0] <= laenge(best)[0] else best
+
+
+def raster_bruch(v):
+    """mm -> Spalten/Zeilen als Text: 10 -> ½, 20 -> 1, 30 -> 1½."""
+    n = abs(v) / skadis.RASTER
+    ganz, halb = int(n), abs(n - int(n) - 0.5) < 1e-6
+    if abs(n - round(n * 2) / 2) > 1e-6:
+        return i18n.zahl(f"{n:g}")
+    return (str(ganz) if ganz else "") + ("½" if halb else "") or "0"
+
+
 # --------------------------------------------------------------------------------------
 # Berechnung im Hintergrund
 # --------------------------------------------------------------------------------------
@@ -307,7 +331,9 @@ class Hauptfenster(QtWidgets.QMainWindow):
         split.addWidget(self._parameter_bereich())
         split.addWidget(self._vorschau_bereich())
         split.setStretchFactor(1, 1)
-        split.setSizes([400, 1000])
+        split.setCollapsible(0, False)
+        self.split = split
+        self._links_anpassen()
         self.setCentralWidget(split)
         self.statusBar().showMessage(T("Bereit"))
         self._sprachmenue()
@@ -350,6 +376,39 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.platte.setDecimals(2)
         self.boden.setDecimals(2)
         self.lueftung = QtWidgets.QCheckBox(T("Lüftungsschlitze im Deckel"))
+        self.angeschnitten = QtWidgets.QCheckBox(T("Angeschnittene Langlöcher an offenen Enden"))
+        self.angeschnitten.setToolTip(T("Auch Langlöcher an offenen Enden/Ausgängen, die nicht vollständig ins Teil "
+                                        "passen.\nZwei aneinandergesetzte Teile ergänzen sich dort zu einem ganzen "
+                                        "Langloch.\nHier sitzt kein Verbinder; sie werden mit exportiert."))
+        # Lage auf der Lochplatte: Verschiebung des Teils in mm (+ = rechts / oben), Schritt 20 oder 10 mm.
+        # Nachbarspalten im Skadis-Raster sind um eine Zeile versetzt -> ganze Spalte = ganze Zeile.
+        self.versatz = (0.0, 0.0)
+        lage = QtWidgets.QHBoxLayout()
+        lage.setSpacing(2)
+        tip = T("Teil auf der Lochplatte verschieben (ganze oder halbe Spalten/Zeilen) – die Langlöcher wandern im\n"
+                "Teil entsprechend mit. Im Skadis-Raster sind Nachbarspalten um eine Zeile versetzt: eine ganze\n"
+                "Spalte ergibt dasselbe Teil wie eine ganze Zeile.")
+        for pfeil, tt, dx, dy in ((QtCore.Qt.LeftArrow, "nach links", -1, 0), (QtCore.Qt.RightArrow, "nach rechts", 1, 0),
+                                  (QtCore.Qt.UpArrow, "nach oben", 0, 1), (QtCore.Qt.DownArrow, "nach unten", 0, -1)):
+            b = QtWidgets.QToolButton()
+            b.setArrowType(pfeil)       # einheitlich große Pfeile (Schriftzeichen ◀▶ sind je nach Schrift winzig)
+            b.setToolTip(T(tt) + "\n\n" + tip)
+            b.clicked.connect(lambda _=False, dx=dx, dy=dy: self._verschieben(dx, dy))
+            lage.addWidget(b)
+        self.schritt = QtWidgets.QComboBox()
+        self.schritt.addItem(T("ganze Spalte/Zeile"), 20.0)
+        self.schritt.addItem(T("halbe Spalte/Zeile"), 10.0)
+        self.schritt.setToolTip(T("Schrittweite der Pfeilknöpfe"))
+        lage.addSpacing(4)
+        lage.addWidget(self.schritt, 1)
+        zurueck = QtWidgets.QToolButton()
+        zurueck.setText("↺")
+        zurueck.setToolTip(T("Verschiebung zurücksetzen"))
+        zurueck.clicked.connect(lambda: self._verschieben(0, 0, neu=True))
+        lage.addWidget(zurueck)
+        self.lage_info = QtWidgets.QLabel()
+        self.lage_info.setToolTip(tip)
+        self._lage_text()
         self.abgang_v = self._dspin(20, 0, 1000, 20, T("Länge der senkrechten Abgänge (nach oben/unten), gemessen ab "
                                     "Ober-/Unterkante des waagerechten Abgangs.\nVielfache von 20 mm: der nächste Kanal "
                                     "schließt im Skadis-Raster an."))
@@ -380,7 +439,10 @@ class Hauptfenster(QtWidgets.QMainWindow):
         f.addRow(T("Tiefe:"), self.tiefe)
         f.addRow(T("Rückwand:"), self.boden)
         f.addRow(T("Skadis-Platte:"), self.platte)
+        f.addRow(T("Lage auf der Platte:"), lage)
+        f.addRow("", self.lage_info)
         f.addRow("", self.lueftung)
+        f.addRow("", self.angeschnitten)
         lay.addWidget(g)
 
         g2 = QtWidgets.QGroupBox(T("Kabelöffnungen"))
@@ -457,7 +519,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.art.currentIndexChanged.connect(self._art_geaendert)      # zuerst: Richtungsliste passend zur Art
         for sig in (self.art.currentIndexChanged, self.richtung.currentIndexChanged, self.spalten.valueChanged,
                     self.hoehe.valueChanged, self.tiefe.valueChanged, self.boden.valueChanged, self.platte.valueChanged,
-                    self.abgang_v.valueChanged, self.abgang_h.valueChanged, self.lueftung.toggled, self.kabel.geaendert):
+                    self.abgang_v.valueChanged, self.abgang_h.valueChanged, self.lueftung.toggled, self.kabel.geaendert,
+                    self.angeschnitten.toggled):
             sig.connect(self._geaendert)
         self.raster.toggled.connect(self._einheit_anwenden)
         for sig in (self.richtung.currentIndexChanged, self.spalten.valueChanged, self.hoehe.valueChanged,
@@ -473,9 +536,42 @@ class Hauptfenster(QtWidgets.QMainWindow):
         scroll = QtWidgets.QScrollArea()
         scroll.setWidget(w)
         scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(380)
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.links_scroll = scroll
         return scroll
+
+    def _links_anpassen(self):
+        """Parameterbereich so breit, dass alle Felder ganz zu sehen sind (Inhalt + senkrechte Bildlaufleiste +
+        Rahmen). Erst nach dem Anzeigen stehen Schrift und Texte fest -> in showEvent erneut aufrufen."""
+        sc = self.links_scroll
+        sc.widget().adjustSize()
+        inhalt = max(sc.widget().minimumSizeHint().width(), sc.widget().sizeHint().width())
+        breite = inhalt + sc.verticalScrollBar().sizeHint().width() + 2 * sc.frameWidth() + 4
+        sc.setMinimumWidth(breite)
+        groessen = self.split.sizes()
+        gesamt = sum(groessen) or self.width()
+        if groessen[0] < breite:
+            self.split.setSizes([breite, max(400, gesamt - breite)])
+
+    def _verschieben(self, dx, dy, neu=False):
+        """Teil um dx/dy Schritte verschieben (neu=True: zurücksetzen)."""
+        if neu:
+            self.versatz = (0.0, 0.0)
+        else:
+            s = self.schritt.currentData()
+            self.versatz = kanonischer_versatz(self.versatz[0] + dx * s, self.versatz[1] + dy * s)
+        self._lage_text()
+        self._geaendert()
+
+    def _lage_text(self):
+        vx, vy = self.versatz
+        teile = []
+        if vx:
+            teile.append(f"{'→' if vx > 0 else '←'} {raster_bruch(vx)} {T('Spalte' if abs(vx) <= 20 else 'Spalten')}")
+        if vy:
+            teile.append(f"{'↑' if vy > 0 else '↓'} {raster_bruch(vy)} {T('Zeile' if abs(vy) <= 20 else 'Zeilen')}")
+        self.lage_info.setText(T("verschoben: ") + ", ".join(teile) if teile else T("Standardlage"))
+        self.lage_info.setStyleSheet("color: #e67e22; font-weight: bold;" if teile else "color: gray;")
 
     def _dspin(self, wert, mini, maxi, schritt, tip):
         s = QtWidgets.QDoubleSpinBox()
@@ -585,11 +681,14 @@ class Hauptfenster(QtWidgets.QMainWindow):
             lueftung=self.lueftung.isChecked(),
             abgang_v=self.mm(self.abgang_v),
             abgang_h=self.mm(self.abgang_h),
+            versatz_x=self.versatz[0],
+            versatz_y=self.versatz[1],
+            angeschnitten=self.angeschnitten.isChecked(),
         )
 
     def auto_name(self, p):
         return skadis.auto_name(p["art"], p["spalten"], p["hoehe"], p["tiefe"], p["richtung"],
-                                p["abgang_v"], p["abgang_h"])
+                                p["abgang_v"], p["abgang_h"], p["versatz_x"], p["versatz_y"], p["angeschnitten"])
 
     # ---------------- Vorschau ----------------
     def _vorschau_bereich(self):
@@ -650,6 +749,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
             self.achsen_widget.InteractiveOff()
             self.vtk.Start()
             self._vtk_init = True
+            QtCore.QTimer.singleShot(0, self._links_anpassen)
 
     def _kamera(self, richtung, oben):
         if not self.ergebnis:
@@ -863,6 +963,10 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.baugruppe.setChecked(s.value("baugruppe", "false") == "true")
         self.mit_verbinder.setChecked(s.value("mit_verbinder", "false") == "true")
         self.lueftung.setChecked(s.value("lueftung", "false") == "true")
+        self.angeschnitten.setChecked(s.value("angeschnitten", "false") == "true")
+        self.versatz = kanonischer_versatz(float(s.value("versatz_x", 0)), float(s.value("versatz_y", 0)))
+        self.schritt.setCurrentIndex(max(0, self.schritt.findData(float(s.value("schritt", 20)))))
+        self._lage_text()
         self.ordner.setText(s.value("ordner", self.ordner.text()))
         for spec in s.value("kabel", []) or []:
             try:
@@ -969,6 +1073,10 @@ class Hauptfenster(QtWidgets.QMainWindow):
         for k in ("art", "richtung", "spalten", "hoehe", "tiefe", "boden", "platte", "abgang_v", "abgang_h"):
             s.setValue(k, p[k])
         s.setValue("lueftung", "true" if p["lueftung"] else "false")
+        s.setValue("angeschnitten", "true" if p["angeschnitten"] else "false")
+        s.setValue("versatz_x", self.versatz[0])
+        s.setValue("versatz_y", self.versatz[1])
+        s.setValue("schritt", self.schritt.currentData())
         s.setValue("raster", "true" if self.raster.isChecked() else "false")
         s.setValue("kabel", list(p["kabel"]))
         s.setValue("ordner", self.ordner.text())

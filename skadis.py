@@ -150,13 +150,27 @@ def zugabe_x():
     return max(0.0, WAND + FREI_R - (RASTER / 2 - TEIL_SPALT / 2))
 
 
+def ueberstand():
+    """So weit ragt eine Seitenwand über die Rasterlinie hinaus (Zugabe abzüglich halbem Teilspalt).
+    Senkrechte Kanäle: links/rechts, waagerechte Kanäle und waagerechte Abgänge: oben/unten."""
+    return zugabe_x() - TEIL_SPALT / 2
+
+
+def hoehe_aussen(art, hoehe, richtung=None):
+    """Tatsächliche Höhe eines Teils. Waagerechte Kanäle sind so hoch wie ein senkrechter Kanal derselben
+    Rasterzahl breit ist (Wände ragen oben/unten um ueberstand() über das Raster) – immer die größere Variante."""
+    if art == "kanal" and richtung == "horizontal":
+        return hoehe + 2 * ueberstand()
+    return hoehe
+
+
 def abmessungen(art, spalten, hoehe, richtung=None, abgang_v=0.0, abgang_h=0.0):
     """Außenmaße (B, H) des Teils in der Wandebene."""
     if art in ABZWEIGE:
         lay = abzweig_layout(art, richtung, spalten, hoehe, abgang_v, abgang_h)
         x0, y0, x1, y1 = lay["bbox"]
         return x1 - x0, y1 - y0
-    return aussenbreite(art, spalten, richtung)[0], hoehe
+    return aussenbreite(art, spalten, richtung)[0], hoehe_aussen(art, hoehe, richtung)
 
 
 def aussenbreite(art, spalten, richtung=None):
@@ -238,46 +252,48 @@ def segmente(start, ende):
     return [(start + i * (l + SEG_LUECKE), l) for i in range(n)]
 
 
-def langloch_positionen(B, H, x_min, x_max, y_min, y_max, spalten, x_off=0.0, y_phase=None, sperr=()):
+def loch_versatz(versatz_x=0.0, versatz_y=0.0):
+    """Verschiebung des Teils auf der Lochplatte (mm, + = nach rechts / oben, z.B. 10 = halbe Spalte/Zeile)
+    -> Verschiebung des Lochmusters im Teil (hx in [0, 20), hy in [0, 40)).
+    Im Skadis-Raster sind Nachbarspalten um eine Zeile versetzt: eine ganze Spalte entspricht einer ganzen Zeile."""
+    hx, hy = -versatz_x, -versatz_y
+    k = math.floor(hx / RASTER + 1e-9)
+    hx -= k * RASTER
+    hy += k * RASTER
+    return round(hx, 6) % RASTER, round(hy % (2 * RASTER), 6) % (2 * RASTER)
+
+
+def _paritaet_waehlen(je_par):
+    """je_par: Lochliste je Parität (0, 1) -> Parität mit den meisten Löchern (bei Gleichstand 0)."""
+    return 0 if len(je_par[0]) >= len(je_par[1]) else 1
+
+
+def langloch_positionen(B, H, x_min, x_max, y_min, y_max, spalten, x_off=0.0, y_phase=None, sperr=(),
+                        versatz=(0.0, 0.0)):
     """Skadis-Raster: Punkte (x=10+20j, y=10+20m) mit (j+m) gerade bzw. ungerade.
     Es wird die Parität mit den meisten Löchern gewählt, danach wird das Muster zentriert.
     y_phase: Verschiebung (mod 20) fest vorgeben -> gleiche Rasterlage wie ein anschließender Kanal.
-    sperr: Rechtecke (x0, y0, x1, y1), die der Freiraum (FREI_R) um ein Loch nicht berühren darf."""
-    best = []
+    sperr: Rechtecke (x0, y0, x1, y1), die der Freiraum (FREI_R) um ein Loch nicht berühren darf.
+    versatz: (hx, hy) aus loch_versatz() – Muster des Standards um hx/hy im Teil verschoben. Die Lage zur
+    Teilkante bleibt dabei fest (frei zentriert würde es sonst wieder auf den Standard zurückrutschen)."""
     hl = (LOCH_L + LOCH_SPIEL) / 2
     hb = (LOCH_B + LOCH_SPIEL) / 2
     m_max = int(H // RASTER) + 2
-    for par in (0, 1):
-        pts = []
-        for j in range(spalten):
-            x = x_off + RASTER / 2 + j * RASTER - TEIL_SPALT / 2
-            for m in range(-1, m_max):
-                if (j + m) % 2 != par:
-                    continue
-                y = RASTER / 2 + m * RASTER
-                pts.append((x, y))
-        if not pts:
-            continue
-        # Muster vertikal verschieben (horizontal liegt es durch das 20-mm-Raster bereits mittig)
-        ys = sorted({p[1] for p in pts})
-        eps = 1e-6
+    eps = 1e-6
 
-        def passt(px, py):
-            if not (px - hb >= x_min - eps and px + hb <= x_max + eps
-                    and py - hl >= y_min - eps and py + hl <= y_max + eps):
+    def passt(px, py):
+        if not (px - hb >= x_min - eps and px + hb <= x_max + eps
+                and py - hl >= y_min - eps and py + hl <= y_max + eps):
+            return False
+        for rx0, ry0, rx1, ry1 in sperr:
+            dx = max(rx0 - px, 0, px - rx1)
+            dy_ = max(ry0 - py, 0, py - ry1)
+            if dx * dx + dy_ * dy_ < (FREI_R - eps) ** 2:
                 return False
-            for rx0, ry0, rx1, ry1 in sperr:
-                dx = max(rx0 - px, 0, px - rx1)
-                dy_ = max(ry0 - py, 0, py - ry1)
-                if dx * dx + dy_ * dy_ < (FREI_R - eps) ** 2:
-                    return False
-            return True
-        # Kandidaten: grobes Raster + exakt zentrierte Lagen für jede Zeilenspanne (ya..yb)
-        mitte = (y_min + y_max) / 2
-        dys = {k * 0.5 for k in range(-int(RASTER * 2), int(RASTER * 2) + 1)}
-        dys |= {round(mitte - (ya + yb) / 2, 6) for ya in ys[:3] for yb in ys if yb >= ya}
-        if y_phase is not None:
-            dys = {y_phase + k * RASTER for k in range(-3, 4)}
+        return True
+
+    def bestes(pts, dys):
+        """Lage mit den meisten Löchern, bei Gleichstand die symmetrischste -> (Punkte, dy)."""
         kand = []
         for dy in dys:
             p2 = [(px, py + dy) for px, py in pts if passt(px, py + dy)]
@@ -286,11 +302,65 @@ def langloch_positionen(B, H, x_min, x_max, y_min, y_max, spalten, x_off=0.0, y_
                 ymax_ = max(p[1] for p in p2) + hl
                 asym = abs((ymin_ - y_min) - (y_max - ymax_))
                 kand.append((len(p2), -asym, dy, p2))
-        if kand:
-            kand.sort(key=lambda k: (k[0], k[1]), reverse=True)
-            if len(kand[0][3]) > len(best):
-                best = kand[0][3]
-    return best
+        if not kand:
+            return [], None
+        kand.sort(key=lambda k: (k[0], k[1]), reverse=True)
+        return kand[0][3], kand[0][2]
+
+    def roh(par, j_von, j_bis, hx=0.0):
+        return [(x_off + RASTER / 2 + j * RASTER - TEIL_SPALT / 2 + hx, RASTER / 2 + m * RASTER)
+                for j in range(j_von, j_bis) for m in range(-1, m_max) if (j + m) % 2 == par]
+
+    std, std_dy, std_par = [], None, 0
+    for par in (0, 1):
+        pts = roh(par, 0, spalten)
+        if not pts:
+            continue
+        # Muster vertikal verschieben (horizontal liegt es durch das 20-mm-Raster bereits mittig)
+        ys = sorted({p[1] for p in pts})
+        # Kandidaten: grobes Raster + exakt zentrierte Lagen für jede Zeilenspanne (ya..yb)
+        mitte = (y_min + y_max) / 2
+        dys = {k * 0.5 for k in range(-int(RASTER * 2), int(RASTER * 2) + 1)}
+        dys |= {round(mitte - (ya + yb) / 2, 6) for ya in ys[:3] for yb in ys if yb >= ya}
+        if y_phase is not None:
+            dys = {y_phase + k * RASTER for k in range(-3, 4)}
+        p2, dy = bestes(pts, dys)
+        if len(p2) > len(std):
+            std, std_dy, std_par = p2, dy, par
+    hx, hy = versatz
+    if (abs(hx) < 1e-9 and abs(hy) < 1e-9) or not std:
+        return std
+    # verschoben: gleiche Parität, Spalten um hx versetzt (eine Spalte mehr auf jeder Seite möglich),
+    # dy um hy (+ Vielfache von 40 mm = gleiche Lochreihe) verschoben
+    return bestes(roh(std_par, -1, spalten + 1, hx), {std_dy + hy + k * 2 * RASTER for k in range(-3, 3)})[0]
+
+
+def angeschnittene_loecher(pts, bbox, passt):
+    """Weitere Langlöcher im selben Raster wie pts, die nur an offenen Enden/Ausgängen liegen und dort nicht
+    vollständig ins Teil passen (oder zu nah am Ende sitzen). passt(px, py) prüft die gelockerte Bedingung.
+    Zwei aneinandergesetzte Teile ergänzen sich dort zu einem ganzen Langloch."""
+    if not pts:
+        return []
+    x0, y0 = pts[0]
+    bx0, by0, bx1, by1 = bbox
+    vorhanden = {(round(x, 3), round(y, 3)) for x, y in pts}
+    neu = []
+    for i in range(math.floor((bx0 - RASTER - x0) / RASTER), math.ceil((bx1 + RASTER - x0) / RASTER) + 1):
+        for j in range(math.floor((by0 - RASTER - y0) / RASTER), math.ceil((by1 + RASTER - y0) / RASTER) + 1):
+            if (i + j) % 2:
+                continue
+            px, py = round(x0 + i * RASTER, 6), round(y0 + j * RASTER, 6)
+            if (round(px, 3), round(py, 3)) not in vorhanden and passt(px, py):
+                neu.append((px, py))
+    return neu
+
+
+def loecher_schneiden(teil, pts, boden, klemm):
+    """Langlöcher + runde Freiräume (Mulde in der Rückwand bis auf Klemmdicke) für Verbinder/Abdeckung."""
+    if not pts:
+        return teil
+    teil = langloecher(teil, pts, boden)
+    return teil.cut(cq.Workplane("XY").workplane(offset=klemm).pushPoints(pts).circle(FREI_R).extrude(ABD_H + 0.4))
 
 
 def langloecher(teil, pts, boden):
@@ -320,29 +390,44 @@ def parse_kabel(spec):
 # --------------------------------------------------------------------------------------
 # Bauteile
 # --------------------------------------------------------------------------------------
+def y_phase_waagerecht():
+    """Lochlage eines waagerechten Kanals im Teil: Löcher auf den Rasterlinien (Vielfache von 20 mm ab der
+    Rasterkante, die um ueberstand() über der Unterkante liegt) – wie bei senkrechten Kanälen, deren Löcher
+    20 mm-weise ab dem Kanalende sitzen. Als y_phase für langloch_positionen."""
+    return round((ueberstand() - RASTER / 2) % RASTER, 6)
+
+
 def y_phase_kanal(H):
-    """Rasterlage (Verschiebung mod 20) eines waagerechten Kanals der Höhe H – Winkel/T-Stück übernehmen sie,
-    damit der waagerechte Kanal bündig anschließt."""
+    """Rasterlage (Verschiebung mod 20, bezogen auf die Rasterkante) eines waagerechten Kanals mit Rasterhöhe H –
+    Winkel/T-Stück übernehmen sie, damit der waagerechte Kanal bündig anschließt."""
     hl = (LOCH_L + LOCH_SPIEL) / 2
     my = WAND + FREI_R
-    pts = langloch_positionen(2 * RASTER, H, 3.0, 2 * RASTER - 3.0, my - hl, H - my + hl, 2)
+    ha = hoehe_aussen("kanal", H, "horizontal")
+    pts = langloch_positionen(2 * RASTER, ha, 3.0, 2 * RASTER - 3.0, my - hl, ha - my + hl, 2,
+                              y_phase=y_phase_waagerecht())
     if not pts:
         raise ParameterFehler(tr("Höhe zu klein für einen waagerechten Kanal – mindestens {h} mm.").format(
-            h=_z(f"{2 * my:.1f}")))
-    return round((pts[0][1] - RASTER / 2) % RASTER, 6)
+            h=_z(f"{2 * my - 2 * ueberstand():.1f}")))
+    return round((pts[0][1] - ueberstand() - RASTER / 2) % RASTER, 6)
 
 
 def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung=False, platte=PLATTE,
-            abgang_v=0.0, abgang_h=0.0):
+            abgang_v=0.0, abgang_h=0.0, versatz_x=0.0, versatz_y=0.0, angeschnitten=False):
     """Unterteil, Deckel, Langloch-Positionen und Außenmaße (B, H, T).
-    abgang_v / abgang_h: Länge der senkrechten / waagerechten Abgänge (nur Winkel, T-Stück, Kreuzung)."""
+    angeschnitten: zusätzlich unvollständige Langlöcher an offenen Enden/Ausgängen (ohne Verbinder; zwei
+    aneinandergesetzte Teile ergänzen sich zu einem ganzen Langloch). Die Liste der Verbinder bleibt gleich.
+    abgang_v / abgang_h: Länge der senkrechten / waagerechten Abgänge (nur Winkel, T-Stück, Kreuzung).
+    versatz_x / versatz_y: Teil auf der Lochplatte verschieben (mm, + = rechts / oben; 10 = halbe, 20 = ganze
+    Spalte bzw. Zeile) – die Langlöcher wandern im Teil entsprechend mit."""
     if art not in RICHTUNGEN:
         raise ParameterFehler(tr("Unbekannte Art '{art}'.").format(art=art))
     if richtung not in RICHTUNGEN[art]:
         richtung = RICHTUNGEN[art][0]
     B, x_off = aussenbreite(art, spalten, richtung)
-    H = hoehe
+    H = hoehe_aussen(art, hoehe, richtung)
     T = tiefe
+    versatz = loch_versatz(versatz_x, versatz_y)
+    verschoben = versatz != (0.0, 0.0)
     klemm = klemmdicke(platte)
     if klemm < 1.0:
         raise ParameterFehler(tr("Skadis-Platte {p} mm zu dick für den Verbinder (Steg {s} mm).").format(
@@ -355,7 +440,8 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
         raise ParameterFehler(tr("Tiefe zu klein: mindestens {t} mm (Rückwand/Verbinder + Klickmechanik).").format(
             t=_z(f"{t_min:.1f}")))
     if art in ABZWEIGE:
-        return abzweig(art, spalten, hoehe, tiefe, boden, richtung, kabel, lueftung, platte, abgang_v, abgang_h)
+        return abzweig(art, spalten, hoehe, tiefe, boden, richtung, kabel, lueftung, platte, abgang_v, abgang_h,
+                       versatz, angeschnitten)
 
     waende = waende_von(art, richtung)
 
@@ -425,8 +511,12 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
         B - mx + hb if "rechts" in waende else B - rand_offen,
         my - hl if "unten" in waende else rand_offen,
         H - my + hl if "oben" in waende else H - rand_offen,
-        spalten, x_off,
+        spalten, x_off, versatz=versatz,
+        y_phase=y_phase_waagerecht() if art == "kanal" and richtung == "horizontal" else None,
     )
+    if not pts and verschoben:
+        raise ParameterFehler(tr("In dieser Lage auf der Platte ist kein Verbinder möglich – Verschiebung ändern "
+                                 "oder Höhe bzw. Spalten vergrößern."))
     if not pts:
         if "unten" in waende:
             h_min = 2 * my
@@ -434,14 +524,19 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
             h_min = 2 * hl + 2 * rand_offen
         raise ParameterFehler(tr("Kein Platz für einen Verbinder – Höhe mindestens {h} mm (Langloch + Drehraum für "
                                 "den Verbinder-Flansch).").format(h=_z(f"{h_min:.1f}")))
-    unterteil = langloecher(unterteil, pts, boden)
-
-    # Runde Freiräume für Verbinder + Abdeckung: Mulde in der Rückwand bis auf Klemmdicke
-    freiraum = (
-        cq.Workplane("XY").workplane(offset=klemm).pushPoints(pts)
-        .circle(FREI_R).extrude(ABD_H + 0.4)
-    )
-    unterteil = unterteil.cut(freiraum)
+    zusatz = []
+    if angeschnitten:
+        # an Wänden gelten die normalen Grenzen, an offenen Enden reicht es, wenn das Langloch das Teil
+        # (mind. 1 mm) anschneidet
+        def passt_offen(px, py):
+            eps = 1e-6
+            ok_x = ((px >= mx - eps) if "links" in waende else px + hb > 1.0) and \
+                   ((px <= B - mx + eps) if "rechts" in waende else px - hb < B - 1.0)
+            ok_y = ((py >= my - eps) if "unten" in waende else py + hl > 1.0) and \
+                   ((py <= H - my + eps) if "oben" in waende else py - hl < H - 1.0)
+            return ok_x and ok_y
+        zusatz = angeschnittene_loecher(pts, (0.0, 0.0, B, H), passt_offen)
+    unterteil = loecher_schneiden(unterteil, pts + zusatz, boden, klemm)
 
     # ---------------- Deckel ----------------
     deckel = (
@@ -507,17 +602,20 @@ def abzweig_layout(art, richtung, spalten, H, lv, lh):
         raise ParameterFehler(tr("Breite des waagerechten Abgangs (Höhe) zu klein."))
     offen = offene_seiten(art, richtung)
     z = zugabe_x()
+    e = ueberstand()       # waagerechter Abgang ragt oben/unten so weit über das Raster (wie ein waagerechter Kanal)
     br = spalten * RASTER - TEIL_SPALT
     xa = -lh if "links" in offen else -z
     xb = br + lh if "rechts" in offen else br + z
-    aussen = [(xa, 0.0, xb, H)]
+    aussen = [(xa, -e, xb, H + e)]
     if "unten" in offen and lv > 0:
         aussen.append((-z, -lv, br + z, 0.0))
     if "oben" in offen and lv > 0:
         aussen.append((-z, H, br + z, H + lv))
     hohl = [
-        (xa - 1 if "links" in offen else -z + WAND, WAND, xb + 1 if "rechts" in offen else br + z - WAND, H - WAND),
-        (-z + WAND, -lv - 1 if "unten" in offen else WAND, br + z - WAND, H + lv + 1 if "oben" in offen else H - WAND),
+        (xa - 1 if "links" in offen else -z + WAND, -e + WAND, xb + 1 if "rechts" in offen else br + z - WAND,
+         H + e - WAND),
+        (-z + WAND, min(-lv, -e) - 1 if "unten" in offen else -e + WAND, br + z - WAND,
+         max(H + lv, H + e) + 1 if "oben" in offen else H + e - WAND),
     ]
     xs = sorted({round(v, 6) for r in aussen + hohl for v in (r[0], r[2])})
     ys = sorted({round(v, 6) for r in aussen + hohl for v in (r[1], r[3])})
@@ -566,7 +664,7 @@ def abzweig_layout(art, richtung, spalten, H, lv, lh):
 
     bbox = (min(r[0] for r in aussen), min(r[1] for r in aussen), max(r[2] for r in aussen), max(r[3] for r in aussen))
     return dict(offen=offen, aussen=aussen, hohl=hohl, zellen=zellen, klasse=klasse, flaechen=flaechen,
-                pfosten=pfosten, bbox=bbox, br=br, z=z)
+                pfosten=pfosten, bbox=bbox, br=br, z=z, e=e)
 
 
 def _rechteck_abstand(r, px, py):
@@ -623,7 +721,7 @@ def _eckstuetzen(lay):
     return stuetzen
 
 
-def _abzweig_loecher(lay, H, sperr):
+def _abzweig_loecher(lay, H, sperr, versatz=(0.0, 0.0)):
     hb, hl = (LOCH_B + LOCH_SPIEL) / 2, (LOCH_L + LOCH_SPIEL) / 2
     rand_offen = 3.0
     phase = y_phase_kanal(H)
@@ -631,27 +729,27 @@ def _abzweig_loecher(lay, H, sperr):
     wandzellen = [z for z, k in lay["zellen"] if k == WANDZELLE]
     hindernisse = wandzellen + list(sperr)
     j_a, j_e = math.floor((x0 - RASTER) / RASTER) - 1, math.ceil(x1 / RASTER) + 1
-    m_a, m_e = math.floor((y0 - RASTER) / RASTER) - 1, math.ceil(y1 / RASTER) + 1
+    m_a, m_e = math.floor((y0 - RASTER) / RASTER) - 3, math.ceil(y1 / RASTER) + 1
 
     def passt(px, py):
         if _ragt_heraus(lay, (px - hb - rand_offen, py - hl - rand_offen, px + hb + rand_offen, py + hl + rand_offen)):
             return False
         return all(_rechteck_abstand(r, px, py) >= FREI_R - 1e-6 for r in hindernisse)
 
-    best = []
-    for par in (0, 1):
+    def loecher(par, hx=0.0, hy=0.0):
         pts = []
         for j in range(j_a, j_e + 1):
-            px = RASTER / 2 + j * RASTER - TEIL_SPALT / 2
+            px = RASTER / 2 + j * RASTER - TEIL_SPALT / 2 + hx
             for m in range(m_a, m_e + 1):
                 if (j + m) % 2 != par:
                     continue
-                py = RASTER / 2 + phase + m * RASTER
+                py = RASTER / 2 + phase + m * RASTER + hy
                 if passt(px, py):
                     pts.append((px, py))
-        if len(pts) > len(best):
-            best = pts
-    return best
+        return pts
+
+    par = _paritaet_waehlen([loecher(0), loecher(1)])
+    return loecher(par, *versatz)
 
 
 def _grundplatte(rechtecke, z0, h):
@@ -679,7 +777,8 @@ def _ecken_runden(wp, r):
     return wp
 
 
-def abzweig(art, spalten, hoehe, tiefe, boden, richtung, kabel, lueftung, platte, lv, lh):
+def abzweig(art, spalten, hoehe, tiefe, boden, richtung, kabel, lueftung, platte, lv, lh, versatz=(0.0, 0.0),
+            angeschnitten=False):
     H, T = hoehe, tiefe
     lay = abzweig_layout(art, richtung, spalten, H, lv, lh)
     klemm = klemmdicke(platte)
@@ -743,12 +842,24 @@ def abzweig(art, spalten, hoehe, tiefe, boden, richtung, kabel, lueftung, platte
         unterteil = unterteil.cut(durch_wand(f, mitte, kw, kh2, boden))
 
     # Langlöcher + Freiräume für Verbinder/Abdeckung
-    pts = _abzweig_loecher(lay, H, sperr)
+    pts = _abzweig_loecher(lay, H, sperr, versatz)
+    if not pts and versatz != (0.0, 0.0):
+        raise ParameterFehler(tr("In dieser Lage auf der Platte ist kein Verbinder möglich – Verschiebung ändern "
+                                 "oder Höhe bzw. Spalten vergrößern."))
     if not pts:
         raise ParameterFehler(tr("Kein Platz für einen Verbinder – Spalten, Höhe oder Länge der Abgänge vergrößern."))
-    unterteil = langloecher(unterteil, pts, boden)
-    unterteil = unterteil.cut(cq.Workplane("XY").workplane(offset=klemm).pushPoints(pts)
-                              .circle(FREI_R).extrude(ABD_H + 0.4))
+    zusatz = []
+    if angeschnitten:
+        hb, hl = (LOCH_B + LOCH_SPIEL) / 2, (LOCH_L + LOCH_SPIEL) / 2
+        hindernisse = [z for z, k in lay["zellen"] if k == WANDZELLE] + list(sperr)
+
+        def passt_offen(px, py):
+            # schneidet das Teil an (mind. 1 mm) und der Freiraum hält Abstand zu allen Wänden -> nur an Ausgängen
+            schneidet = any(min(r[2], px + hb) - max(r[0], px - hb) >= 1.0 and
+                            min(r[3], py + hl) - max(r[1], py - hl) >= 1.0 for r in lay["aussen"])
+            return schneidet and all(_rechteck_abstand(r, px, py) >= FREI_R - 1e-6 for r in hindernisse)
+        zusatz = angeschnittene_loecher(pts, lay["bbox"], passt_offen)
+    unterteil = loecher_schneiden(unterteil, pts + zusatz, boden, klemm)
 
     # ---------------- Deckel ----------------
     deckel = _ecken_runden(_grundplatte(lay["aussen"], T, DECKEL), RADIUS)
@@ -767,7 +878,7 @@ def abzweig(art, spalten, hoehe, tiefe, boden, richtung, kabel, lueftung, platte
         deckel = deckel.union(stift)
     if lueftung:
         br, z = lay["br"], lay["z"]
-        deckel = lueftungsschlitze(deckel, br / 2, H / 2, br + 2 * z - 2 * WAND, H - 2 * WAND, T)
+        deckel = lueftungsschlitze(deckel, br / 2, H / 2, br + 2 * z - 2 * WAND, H + 2 * lay["e"] - 2 * WAND, T)
 
     # in positive Koordinaten verschieben (Ecke links unten = 0,0)
     dx, dy = -x_min, -y_min
@@ -900,11 +1011,15 @@ def export(unterteil, deckel, name, ordner, dims):
     return p1, p2
 
 
-def auto_name(art, spalten, hoehe, tiefe, richtung=None, abgang_v=0.0, abgang_h=0.0):
+def auto_name(art, spalten, hoehe, tiefe, richtung=None, abgang_v=0.0, abgang_h=0.0, versatz_x=0.0, versatz_y=0.0,
+              angeschnitten=False):
     n = f"{art}_{spalten}sp_{hoehe:g}h_{tiefe:g}t"
     if art in ABZWEIGE:
         n += f"_L{abgang_v:g}x{abgang_h:g}"
-    return n + (f"_{richtung}" if richtung else "")
+    n += f"_{richtung}" if richtung else ""
+    if loch_versatz(versatz_x, versatz_y) != (0.0, 0.0):
+        n += f"_versatz{versatz_x:+g}x{versatz_y:+g}"
+    return n + ("_endloecher" if angeschnitten else "")
 
 
 def main():
@@ -929,6 +1044,12 @@ def main():
                          "T-Stück: Abzweig unten|oben|links|rechts")
     ap.add_argument("--kabel", action="append", default=[], help="Kabelöffnung, z.B. unten:14x8 oder links:20x10@40 (mehrfach möglich)")
     ap.add_argument("--lueftung", action="store_true", help="Lüftungsschlitze im Deckel")
+    ap.add_argument("--versatz-x", dest="versatz_x", type=float, default=0.0,
+                    help="Teil auf der Lochplatte nach rechts (+) / links (-) verschieben, mm (10 = halbe, 20 = ganze Spalte)")
+    ap.add_argument("--versatz-y", dest="versatz_y", type=float, default=0.0,
+                    help="Teil auf der Lochplatte nach oben (+) / unten (-) verschieben, mm (10 = halbe, 20 = ganze Zeile)")
+    ap.add_argument("--angeschnitten", action="store_true",
+                    help="zusätzlich unvollständige Langlöcher an offenen Enden/Ausgängen (ohne Verbinder)")
     ap.add_argument("--name", default=None, help="Dateiname (Standard automatisch)")
     ap.add_argument("--ordner", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "ausgabe"))
     a = ap.parse_args()
@@ -941,10 +1062,11 @@ def main():
         a.richtung = RICHTUNGEN[a.art][0]
     elif a.richtung not in RICHTUNGEN[a.art]:
         raise SystemExit(f"Fehler: --richtung für {a.art}: {', '.join(RICHTUNGEN[a.art])}")
-    name = a.name or auto_name(a.art, a.spalten, a.hoehe, tiefe, a.richtung, a.abgang_v, a.abgang_h)
+    name = a.name or auto_name(a.art, a.spalten, a.hoehe, tiefe, a.richtung, a.abgang_v, a.abgang_h, a.versatz_x, a.versatz_y,
+                               a.angeschnitten)
     try:
         u, d, pts, dims = bauteil(a.art, a.spalten, a.hoehe, tiefe, a.boden, a.richtung, a.kabel, a.lueftung, a.platte,
-                                  a.abgang_v, a.abgang_h)
+                                  a.abgang_v, a.abgang_h, a.versatz_x, a.versatz_y, a.angeschnitten)
     except ParameterFehler as e:
         raise SystemExit(f"Fehler: {e}")
     p1, p2 = export(u, d, name, a.ordner, dims)
