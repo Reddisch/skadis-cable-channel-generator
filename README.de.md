@@ -1,0 +1,147 @@
+# Skadis Kabelkanäle & Gehäuse – STEP-Generator
+
+[English](README.md) | **Deutsch**
+
+> [!NOTE]
+> **Mit KI erstellt:** Dieses Projekt wurde mit Hilfe von KI entwickelt (Claude von Anthropic, über
+> Claude Code) – Code, Tests und Dokumentation.
+
+> [!TIP]
+> **Testdruck:** Ein senkrechter Kanal (2 Spalten, 100 mm) mit Deckel sowie Verbinder und Verriegelung
+> sind gedruckt und passen (Deckelrastung, Verbinder-Klemmung, Langlöcher). Winkel, T-Stück, Kreuzung und
+> Gehäuse nutzen dieselben Maße, sind aber selbst noch nicht gedruckt. Feinmaße stehen oben in `skadis.py`.
+
+Parametrischer Generator für **Kabelkanäle, Winkel, T-Stücke, Kreuzungen und Gehäuse** mit Klick-Deckel
+für die IKEA-SKÅDIS-Lochplatte. Ausgabe als **STEP** (Unterteil und Deckel, schon in Drucklage), dazu eine
+3D-Vorschau mit Lochplatte und Verbindern und eine optionale **VR-Ansicht**.
+
+![Oberfläche](docs/gui_de.png)
+
+- Kanäle senkrecht oder waagerecht, Gehäuse mit Kabelöffnungen und Lüftungsschlitzen
+- Winkel, T-Stück und Kreuzung mit einstellbarer Breite und Länge der Abgänge
+- Maße wahlweise im Skadis-Raster (Zeilen / Spalten à 20 mm) oder in mm
+- Deckel mit federnden Rastzungen (Fase an der Wurzel gegen Bruch)
+- Befestigung mit Drehverbinder und Verriegelung, beide ebenfalls als STEP exportierbar
+- Oberfläche auf Deutsch und Englisch (Menü „Sprache / Language“)
+
+Nicht mit IKEA verbunden. SKÅDIS ist eine Marke von Inter IKEA Systems B.V.
+
+## Installation (Windows)
+
+1. [Python 3.12](https://www.python.org/downloads/) installieren (getestet mit 3.12).
+2. `install.bat` ausführen – legt `.venv` an und installiert die Pakete aus `requirements.txt`
+   (CadQuery, PySide6, pyopenxr …, einige hundert MB).
+3. Start mit `Skadis_Generator.bat`.
+
+## Oberfläche
+
+Links Parameter eingeben – die 3D-Vorschau rechts aktualisiert sich automatisch.
+Maus: links ziehen = drehen, Mausrad = zoomen, Mitte bzw. Shift+links = verschieben.
+Die zuletzt benutzten Werte werden beim Schließen gemerkt.
+
+- **Maße im Skadis-Raster** (Standard): Höhe und Länge der Abgänge in Zeilen bzw. Spalten à 20 mm statt
+  in mm. Tiefe, Rückwand und Kabelöffnungen bleiben in mm. Beim Umschalten werden die Werte umgerechnet.
+- **Ansicht:** Deckel, Lochplatte, Verbinder und Abdeckung einzeln ein-/ausblenden. Schieberegler heben
+  Deckel und Abdeckung ab; der Verbinder-Regler dreht die Verbinder im ersten Viertel um 90° (entriegeln)
+  und zieht sie danach heraus.
+- **Export:** `*_unterteil.step` und `*_deckel.step`, wahlweise zusätzlich eine Baugruppe in Einbaulage
+  und je ein Verbinder + eine Verriegelung.
+
+## VR-Ansicht
+
+Knopf **„In VR-Brille ansehen“** zeigt die aktuelle Vorschau in einer VR-Brille (OpenXR, z. B. Quest 3
+über Virtual Desktop oder SteamVR). Läuft SteamVR, wird SteamVR verwendet, sonst die in Windows aktive
+OpenXR-Laufzeit. Übernommen wird der momentane Stand; nach Änderungen erneut starten. Beenden: Menütaste
+links, Spiegelfenster schließen oder den Knopf noch einmal drücken.
+
+| Controller | Funktion |
+|---|---|
+| Greiftaste | greifen: drehen und verschieben (beide Greiftasten: zusätzlich vergrößern/verkleinern) |
+| Stick rechts ↑↓ / drücken | Größe / Originalgröße 1:1 |
+| Stick links ←→ / drücken | um die Hochachse drehen / Hilfe an/aus |
+| A | Deckel ab / auf (animiert) |
+| B | zurücksetzen |
+| X | Lochplatte ein / aus |
+| Y | Verbinder + Abdeckung aus- / einbauen (Verbinder erst 90° drehen, dann herausziehen) |
+| Menü (links) | beenden |
+
+## Kommandozeile
+
+```
+.venv\Scripts\python.exe skadis.py kanal    --spalten 2 --hoehe 200 [--tiefe 25] [--richtung vertikal|horizontal]
+.venv\Scripts\python.exe skadis.py gehaeuse --spalten 5 --hoehe 120 [--tiefe 40] [--kabel unten:14x8] [--lueftung]
+.venv\Scripts\python.exe skadis.py winkel   --spalten 2 --hoehe 40 [--richtung unten_rechts|unten_links|oben_rechts|oben_links]
+.venv\Scripts\python.exe skadis.py t_stueck --spalten 2 --hoehe 40 [--richtung unten|oben|links|rechts]
+.venv\Scripts\python.exe skadis.py kreuz    --spalten 2 --hoehe 40 [--laenge-senkrecht 20] [--laenge-waagerecht 20]
+```
+
+| Parameter | Bedeutung |
+|---|---|
+| `--spalten` | Breite in Skadis-Spalten (20 mm je Spalte; ohne Seitenwände 0,4 mm schmaler → lückenlos aneinander setzbar, mit Seitenwänden 2,1 mm breiter) |
+| `--hoehe` | Höhe an der Wand in mm (Vielfache von 20 mm passen lückenlos übereinander) |
+| `--tiefe` | Aufbautiefe ohne Deckel in mm (min. ca. 17 mm wegen Klickmechanik) |
+| `--boden` | Stärke der Rückwand (Standard 3 mm); an jedem Langloch wird sie per runder Mulde auf die Klemmdicke des Verbinders gedünnt |
+| `--platte` | Dicke der Skadis-Lochplatte (Standard 5 mm). Klemmdicke = 6,8 mm Steg − Platte − 0,1 mm |
+| `--verbinder` | zusätzlich `verbinder.step` und `verriegelung.step` – je **ein** Stück in Drucklage (Anzahl im Slicer einstellen) |
+| `--baugruppe` | zusätzlich `*_baugruppe.step`: Unterteil, Deckel und Verbinder in Einbaulage |
+| `--richtung` | Kanal: Laufrichtung (Enden offen). Winkel: die beiden offenen Seiten. T-Stück: Richtung des Abzweigs |
+| `--laenge-senkrecht` | Winkel/T-Stück/Kreuzung: Länge der senkrechten Abgänge in mm (Standard 20) |
+| `--laenge-waagerecht` | Winkel/T-Stück/Kreuzung: Länge der waagerechten Abgänge in mm (Standard 20) |
+| `--kabel` | Kabelöffnung an der Rückwand-Seite einer Wand: `wand:BreitexHöhe[@Position]` (Wand: `unten`, `oben`, `links`, `rechts`), mehrfach möglich |
+| `--lueftung` | Lüftungsschlitze im Deckel |
+| `--name`, `--ordner` | Dateiname / Ausgabeordner (Standard `ausgabe/`) |
+
+## Winkel, T-Stück und Kreuzung
+
+Verbinden senkrechte und waagerechte Kanäle. Jede offene Seite hat einen **Abgang**:
+
+| Einstellung | Bedeutung |
+|---|---|
+| Breite senkr. Abgang | `--spalten` – so breit wie ein senkrechter Kanal mit gleicher Spaltenzahl (Spalten × 20 + 2,1 mm) |
+| Breite waagr. Abgang | `--hoehe` – so hoch wie ein waagerechter Kanal gleicher Höhe |
+| Länge senkr. Abgänge | ab Ober-/Unterkante des waagerechten Abgangs |
+| Länge waagr. Abgänge | ab Rasterkante des senkrechten Abgangs (dessen Seitenwand-Zugabe von 1,25 mm zählt nicht mit) |
+
+Mit Längen in **Vielfachen von 20 mm** schließt der nächste Kanal im Skadis-Raster an (0,4 mm Fuge wie
+bei den Kanälen). Die Langlöcher liegen in derselben Rasterlage wie beim waagerechten Kanal gleicher Höhe.
+Die Wände der Abgänge tragen Rastwulst und Deckelzungen wie ein normaler Kanal.
+
+Länge 0 ergibt den kompakten Abzweig ohne Abgänge. Dann sind die Wände an den Innenecken zu kurz für eine
+Rastzunge, und dort steht eine Eckstütze (6 × 6 mm) mit Loch Ø 3,1; ein Stift Ø 3 am Deckel greift hinein
+und zentriert den Deckel. Soll der Stift klemmen, `STIFT_LOCH` in `skadis.py` verkleinern.
+Achtung: Eine Kreuzung mit Länge 0 hat gar keine Rastung – der Deckel sitzt nur auf den vier Stiften.
+
+## Verbinder und Verriegelung
+
+Befestigt wird mit einem I-förmigen Drehverbinder (runder Steg Ø 5 × 6,8 mm, Flansche 15 × 4,95 mm,
+3,0 / 3,85 mm dick) und einer Verriegelung (Scheibe Ø 17,5 × 3,8 mm mit Flansch-Nut, zwei Zapfen 7,8 mm
+lang). Beide Teile lassen sich mit `--verbinder` bzw. dem Haken in der Oberfläche als STEP exportieren –
+je ein Verbinder (liegt flach) und eine Verriegelung (gewölbte Oberseite aufs Bett, Zapfen nach oben).
+
+Montage:
+1. Verbinder von innen durch Langloch von Teil und Lochplatte stecken – **dünner Flansch bleibt im Teil**,
+   dicker Flansch geht hinter die Lochplatte.
+2. Um 90° drehen, beide Flansche liegen quer.
+3. Verriegelung aufstecken: Nut über den Flansch, Zapfen ins Langloch → Verbinder verriegelt und mittig.
+
+Um jedes Langloch ist ein runder Freiraum (Ø 18,1 mm) bis auf die Klemmdicke ausgespart. Er liegt immer
+ganz innerhalb der Wände – die Wände bleiben überall voll. Dafür sind Teile mit Seitenwänden (Gehäuse,
+senkrechter Kanal) je Seite 1,25 mm breiter als das Raster (Breite = Spalten × 20 + 2,1 mm) und können
+deshalb nicht in direkt benachbarten Spalten nebeneinander sitzen. Oben/unten halten die Langlöcher
+entsprechend Abstand zur Wand.
+
+Beide STEP-Dateien liegen schon in Drucklage (ohne Stützen druckbar).
+Feinmaße (Rastwulst, Zungendicke, Spiel, Langloch-Toleranz) stehen oben in `skadis.py`.
+
+## Dateien
+
+| Datei | Inhalt |
+|---|---|
+| `skadis.py` | Geometrie (CadQuery) und Kommandozeile |
+| `skadis_gui.py` | Oberfläche (PySide6 + VTK) |
+| `vr_ansicht.py` | VR-Ansicht (OpenXR über pyopenxr), eigener Prozess |
+| `i18n.py` | Übersetzungen Deutsch / Englisch |
+
+## Lizenz
+
+[MIT](LICENSE)

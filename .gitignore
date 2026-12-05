@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+ausgabe/
+Testdruck/
+*.step
+*.stp
+*.stl
+*.3mf
+*.jpeg
+*.jpg
+CLAUDE.md
