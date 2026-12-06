@@ -37,12 +37,14 @@ from i18n import T
 BG = (40, 43, 50)
 FARBEN = {"unterteil": (77, 140, 217), "deckel": (235, 158, 64), "platte": (237, 232, 219),
           "verbinder": (51, 51, 56), "abdeckung": (204, 209, 214)}
+UNTERTEILE = ("kanal", "winkel", "t_stueck", "kreuz", "gehaeuse")
 FIT_SIZE = 0.35   # Anfangsgröße: Raumdiagonale des Teils in Metern
 REAL = 0.001      # Originalgröße: 1 mm = 1 mm
 DECKEL_AB = 40.0  # mm, Deckel abgehoben
 ABD_AB = 70.0     # mm, Abdeckung ausgebaut
 VERB_AB = 40.0    # mm, Verbinder herausgezogen
 ANIM_S = 1.5      # Dauer einer Animation in Sekunden
+OHNE_FOKUS_S = 10.0   # Sekunden „sichtbar, aber ohne Fokus“ (z. B. Systemmenü), danach VR beenden
 
 
 def say(msg):
@@ -127,6 +129,17 @@ def rand_kanten(v, t):
     return v[u[n == 1]]
 
 
+def farben_setzen(farben):
+    """Farbprofil aus der Oberfläche übernehmen (farben.py: Schlüssel -> [r, g, b] 0–255)."""
+    global BG
+    for k, c in (farben or {}).items():
+        c = tuple(int(x) for x in c)[:3]
+        if k == "hintergrund":
+            BG = c
+        else:
+            FARBEN[k] = c
+
+
 def anim_verbinder(u):
     """Verbinder ausbauen, u = 0..1: erstes Viertel 90° drehen, dann herausziehen."""
     return 90.0 * min(u / 0.25, 1.0), VERB_AB * max(0.0, (u - 0.25) / 0.75)
@@ -138,8 +151,9 @@ class Szene:
         with np.load(npz, allow_pickle=False) as z:
             d = {k: z[k] for k in z.files}
         self.meta = json.loads(str(d["meta"]))
+        farben_setzen(self.meta.get("farben"))
         self.teile = {}
-        for k in FARBEN:
+        for k in ("unterteil", "deckel", "platte", "verbinder", "abdeckung"):
             if k + "_v" in d:
                 v, t = d[k + "_v"].astype(np.float64), d[k + "_t"].astype(np.int64)
                 self.teile[k] = (v[t], rand_kanten(v, t) if k != "platte" else np.zeros((0, 2, 3)))
@@ -185,6 +199,8 @@ def main():
     except (xr.FormFactorUnavailableError, xr.RuntimeUnavailableError, xr.RuntimeFailureError) as e:
         say(f"@NOHMD {type(e).__name__}")
         return NO_HMD
+    except (xr.SessionLostError, xr.InstanceLostError, xr.SessionNotRunningError, xr.SessionNotFocused):
+        return 0                                   # Brille abgesetzt / Laufzeit beendet: normal beenden
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()
@@ -308,6 +324,8 @@ class VRApp:
         self.has_floor = True
         self.mirrored = False
         self.quit = False
+        self.war_fokus = False            # Sitzung hatte schon einmal den Fokus (Brille auf)
+        self.ohne_fokus = None            # seit wann sichtbar ohne Fokus
         # Zustand der Teile: aktueller Wert und Ziel (Animation)
         self.platte = bool(m.get("platte", True)) and "platte" in szene.teile
         self.deckel = [float(m.get("deckel_z", 0.0))] * 2
@@ -382,6 +400,7 @@ class VRApp:
                     raise
         try:
             self.ctx = ctx
+            self._beenden_beim_absetzen(xr, ctx)
             self._setup_actions(xr)
             self.view_space = xr.create_reference_space(ctx.session, xr.ReferenceSpaceCreateInfo(
                 reference_space_type=xr.ReferenceSpaceType.VIEW))
@@ -411,6 +430,41 @@ class VRApp:
                     say("@READY " + self.runtime)
         finally:
             ctx.__exit__(None, None, None)
+
+    def _beenden_beim_absetzen(self, xr, ctx):
+        """Brille abgesetzt -> VR-Ansicht beenden. Endet die Sitzung (STOPPING/IDLE …), liefert frame_loop keine
+        Bilder mehr und würde endlos warten; deshalb die Schleife hier nach der Ereignisabfrage verlassen."""
+        abfrage = ctx.poll_xr_events
+        app = self
+
+        def poll():
+            abfrage()
+            st = ctx.session_state
+            if st == xr.SessionState.FOCUSED:
+                app.war_fokus = True
+            if app.war_fokus and st in (xr.SessionState.IDLE, xr.SessionState.STOPPING, xr.SessionState.EXITING,
+                                        xr.SessionState.LOSS_PENDING):
+                ctx.exit_render_loop = True
+            elif app.quit and not ctx.session_is_running:
+                ctx.exit_render_loop = True
+        ctx.poll_xr_events = poll
+
+    def _fokus_pruefen(self, xr):
+        """Fokus verloren (Brille abgesetzt): nicht mehr sichtbar -> sofort beenden; nur sichtbar ohne Fokus
+        (z. B. Systemmenü offen) -> nach OHNE_FOKUS_S beenden."""
+        st = self.ctx.session_state
+        if st == xr.SessionState.FOCUSED:
+            self.war_fokus = True
+            self.ohne_fokus = None
+        elif self.war_fokus:
+            if st == xr.SessionState.VISIBLE:
+                jetzt = time.perf_counter()
+                if self.ohne_fokus is None:
+                    self.ohne_fokus = jetzt
+                elif jetzt - self.ohne_fokus > OHNE_FOKUS_S:
+                    self.quit = True
+            else:
+                self.quit = True
 
     def _show_mirror(self, glfw, GL):
         self.win = self.ctx.context_provider.win
@@ -522,14 +576,20 @@ class VRApp:
         dt = 0.0 if self.last_t is None else min(now - self.last_t, 0.1)
         self.last_t = now
         self._animieren(dt)
+        self._fokus_pruefen(xr)
         if ctx.session_state != xr.SessionState.FOCUSED:
             head = self._located(xr, self.view_space, t)
             if head is not None:
                 self.head = head
             return
-        xr.sync_actions(ctx.session, xr.ActionsSyncInfo(
-            count_active_action_sets=1,
-            active_action_sets=(xr.ActiveActionSet * 1)(xr.ActiveActionSet(ctx.default_action_set, xr.NULL_PATH))))
+        try:
+            xr.sync_actions(ctx.session, xr.ActionsSyncInfo(
+                count_active_action_sets=1,
+                active_action_sets=(xr.ActiveActionSet * 1)(xr.ActiveActionSet(ctx.default_action_set,
+                                                                                 xr.NULL_PATH))))
+        except xr.SessionNotFocused:              # Fokus gerade verloren (Brille abgesetzt)
+            self.ohne_fokus = self.ohne_fokus or time.perf_counter()
+            return
         head = self._located(xr, self.view_space, t)
         if head is not None:
             self.head = head
@@ -985,6 +1045,7 @@ class AnordnungSzene:
     def __init__(self, npz):
         with np.load(npz, allow_pickle=False) as z:
             self.meta = json.loads(str(z["meta"]))
+        farben_setzen(self.meta.get("farben"))
         self.teile = {}
         self.pts = np.zeros((0, 2))
         self.box((0.0, 0.0, 560.0, 560.0))
@@ -1076,12 +1137,16 @@ class VRAnordnung(VRApp):
         if typ == "platte":
             with np.load(m["datei"], allow_pickle=False) as z:
                 d = {k: z[k] for k in z.files}
-            self._liste_weg("platte", "platte_lines", "verbinder", "verbinder_lines")
+            self._liste_weg("platte", "platte_lines", "verbinder", "verbinder_lines", "abdeckung", "abdeckung_lines")
             v, t = d["platte_v"].astype(np.float64), d["platte_t"].astype(np.int64)
             self.lists["platte"] = self._tri_list(GL, v[t], None)
             v, t = d["verbinder_v"].astype(np.float64), d["verbinder_t"].astype(np.int64)
-            self.lists["verbinder"] = self._tri_list(GL, v[t], self._col(FARBEN["verbinder"]))
+            self.lists["verbinder"] = self._tri_list(GL, v[t], None)          # Farbe beim Zeichnen
             self.lists["verbinder_lines"] = self._line_list(GL, rand_kanten(v, t), self._col((30, 32, 38)))
+            if "abdeckung_v" in d:                      # eine Verriegelung, je Langloch verschoben gezeichnet
+                v, t = d["abdeckung_v"].astype(np.float64), d["abdeckung_t"].astype(np.int64)
+                self.lists["abdeckung"] = self._tri_list(GL, v[t], None)
+                self.lists["abdeckung_lines"] = self._line_list(GL, rand_kanten(v, t), self._col((30, 32, 38)))
             self.d.teile["platte"] = None
             self.d.box(m["box"])
         elif typ == "variante":
@@ -1090,8 +1155,7 @@ class VRAnordnung(VRApp):
             eintrag = {"pts": d["pts"].astype(np.float64)}
             for k in ("u", "d", "a"):
                 v, t = d[k + "_v"].astype(np.float64), d[k + "_t"].astype(np.int64)
-                farbe = self._col(FARBEN["abdeckung"]) if k == "a" else None     # u/d: Farbe je Teil
-                eintrag[k] = self._tri_list(GL, v[t], farbe)
+                eintrag[k] = self._tri_list(GL, v[t], None)        # Farbe beim Zeichnen (Profil)
                 eintrag[k + "_lines"] = self._line_list(GL, rand_kanten(v, t), self._col((30, 32, 38)))
             alt = self.var.pop(m["id"], None)
             if alt:
@@ -1104,6 +1168,8 @@ class VRAnordnung(VRApp):
             self.app_menue = m.get("menue", {})
         elif typ == "zeichnung":
             self.zeichnung = m
+        elif typ == "farben":
+            farben_setzen(m.get("farben"))
         elif typ == "meldung":
             self.meldung = (m.get("text", ""), time.perf_counter() + 8.0)
 
@@ -1111,7 +1177,7 @@ class VRAnordnung(VRApp):
     def _update(self, xr, t):
         self._empfangen()
         super()._update(xr, t)
-        if self.ctx.session_state != xr.SessionState.FOCUSED or not self.placed:
+        if self.ctx.session_state != xr.SessionState.FOCUSED or not self.placed or self.ohne_fokus is not None:
             self.strahl = None
             return
         for h in (0, 1):
@@ -1353,7 +1419,9 @@ class VRAnordnung(VRApp):
                 continue
             GL.glPushMatrix()
             self._mult(GL, mat_T((t["x"], t["y"], 0.0)))
-            farbe = FARBE_WAHL if t["gewaehlt"] else FARBE_WARN if t["warn"] else FARBEN["unterteil"]
+            art = t.get("art")
+            farbe = FARBE_WAHL if t["gewaehlt"] else FARBE_WARN if t["warn"] else (
+                FARBEN.get(art if art in UNTERTEILE else "kanal", FARBEN["unterteil"]))
             GL.glColor3f(*self._col(farbe))
             GL.glCallList(v["u"])
             self._kanten(GL, v["u_lines"])
@@ -1364,14 +1432,21 @@ class VRAnordnung(VRApp):
                 GL.glCallList(v["d"])
                 self._kanten(GL, v["d_lines"])
                 GL.glPopMatrix()
-            if sb.get("abdeckung", True):
+            pts = t.get("pts", v["pts"])                # ohne Langlöcher auf Stoßkanten der Platten
+            if sb.get("abdeckung", True) and "abdeckung" in self.lists:
+                for x, y in pts:
+                    GL.glColor3f(*self._col(FARBEN["abdeckung"]))
+                    self._teil(GL, "abdeckung", mat_T((x, y, ABD_AB * self.montage[0])))
+            elif sb.get("abdeckung", True):
                 GL.glPushMatrix()
                 self._mult(GL, mat_T((0, 0, ABD_AB * self.montage[0])))
+                GL.glColor3f(*self._col(FARBEN["abdeckung"]))
                 GL.glCallList(v["a"])
                 self._kanten(GL, v["a_lines"])
                 GL.glPopMatrix()
             if sb.get("verbinder", True) and "verbinder" in self.lists:
-                for x, y in v["pts"]:
+                for x, y in pts:
+                    GL.glColor3f(*self._col(FARBEN["verbinder"]))
                     self._teil(GL, "verbinder", mat_T((x, y, hub)) @ R)
             GL.glPopMatrix()
         if self.platte and "platte" in self.lists:
@@ -1427,25 +1502,36 @@ class VRAnordnung(VRApp):
         GL.glEnable(GL.GL_LIGHTING)
 
     def _draw_labels(self, GL):
+        # erst das Menü, dann der Laser darüber – sonst verdeckt das Menü Strahl und Zielpunkt
+        if self.help and self.hands[0] is not None:
+            tex = self._menue_tex()
+            GL.glDisable(GL.GL_DEPTH_TEST)            # Menü immer vorne
+            self._quad(GL, tex, self._menue_M(tex))
+            GL.glEnable(GL.GL_DEPTH_TEST)
         if self.strahl is not None:
             a, b, auf_knopf = self.strahl
             GL.glDisable(GL.GL_LIGHTING)
+            GL.glDisable(GL.GL_TEXTURE_2D)
+            GL.glDisable(GL.GL_DEPTH_TEST)            # Strahl endet am Treffer, darf über allem liegen
             GL.glColor3f(*self._col((240, 170, 70) if auf_knopf else (110, 185, 255)))
             GL.glLineWidth(3.0)
             GL.glBegin(GL.GL_LINES)
             GL.glVertex3f(*a)
             GL.glVertex3f(*b)
             GL.glEnd()
-            GL.glPointSize(12.0)
+            # Zielpunkt: dunkler Rand + farbiger Kern, auf hellem Menü gut sichtbar
+            GL.glPointSize(18.0)
+            GL.glColor3f(0.05, 0.05, 0.08)
             GL.glBegin(GL.GL_POINTS)
             GL.glVertex3f(*b)
             GL.glEnd()
-            GL.glEnable(GL.GL_LIGHTING)
-        if self.help and self.hands[0] is not None:
-            tex = self._menue_tex()
-            GL.glDisable(GL.GL_DEPTH_TEST)            # Menü immer vorne
-            self._quad(GL, tex, self._menue_M(tex))
+            GL.glPointSize(11.0)
+            GL.glColor3f(*self._col((255, 140, 30) if auf_knopf else (90, 200, 255)))
+            GL.glBegin(GL.GL_POINTS)
+            GL.glVertex3f(*b)
+            GL.glEnd()
             GL.glEnable(GL.GL_DEPTH_TEST)
+            GL.glEnable(GL.GL_LIGHTING)
 
 
 if __name__ == "__main__":

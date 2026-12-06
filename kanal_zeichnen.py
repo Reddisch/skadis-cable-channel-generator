@@ -364,6 +364,45 @@ def linie(a, b):
     return out
 
 
+class Fuehrung:
+    """Hält beim Ziehen die Zeile bzw. Spalte, damit man nicht seitlich abrutscht (2D-Fenster und VR).
+
+    Die Richtung steht fest, sobald man ein ganzes Feld weit gezogen hat. Danach zählt nur noch die Bewegung
+    entlang dieser Richtung; erst wenn man um mindestens eine Kanalbreite (B halbe Felder) quer abweicht, gilt
+    das als gewolltes Abbiegen – dann entsteht an der aktuellen Stelle eine Ecke und die neue Richtung gilt."""
+    ENTSCHEIDEN = 2                          # halbe Felder bis die Richtung feststeht
+
+    def __init__(self, start, B):
+        self.punkt = start                   # zuletzt gezeichneter Punkt
+        self.B = B
+        self.achse = None                    # None / "x" (waagerecht) / "y" (senkrecht)
+
+    def weiter(self, c):
+        """Mauspunkt c -> (Punkte, die dazukommen, geführter Endpunkt)."""
+        x0, y0 = self.punkt
+        dx, dy = c[0] - x0, c[1] - y0
+        if self.achse is None:
+            if max(abs(dx), abs(dy)) < self.ENTSCHEIDEN:
+                return [], self.punkt
+            self.achse = "x" if abs(dx) >= abs(dy) else "y"
+        if self.achse == "x":
+            if abs(dy) >= self.B:            # klar nach oben/unten abgebogen: Ecke bei der aktuellen Spalte
+                punkte = linie((x0, y0), (c[0], y0)) + linie((c[0], y0), (c[0], c[1]))[1:]
+                self.achse, ziel = "y", (c[0], c[1])
+            else:
+                ziel = (c[0], y0)
+                punkte = linie((x0, y0), ziel)
+        else:
+            if abs(dx) >= self.B:            # klar nach links/rechts abgebogen: Ecke bei der aktuellen Zeile
+                punkte = linie((x0, c[1]), (x0, y0))[::-1] + linie((x0, c[1]), (c[0], c[1]))[1:]
+                self.achse, ziel = "x", (c[0], c[1])
+            else:
+                ziel = (x0, c[1])
+                punkte = linie((x0, y0), ziel)
+        self.punkt = ziel
+        return punkte, ziel
+
+
 def anzahl_text(halbe):
     """Länge in halben Feldern als Text: 6 -> 3, 7 -> 3½."""
     ganz, halb = divmod(halbe, 2)
@@ -389,6 +428,7 @@ class Flaeche(QtWidgets.QWidget):
         self.maus = None                   # Punkt unter der Maus (Anker)
         self.letztes = None                # zuletzt gezeichneter Punkt (für Umschalt+Klick)
         self.modus = None                  # "malen" / "radieren" während gedrückter Taste
+        self.fuehrung = None               # hält beim Ziehen Zeile / Spalte (Fuehrung)
         self.setMouseTracking(True)
         self.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.groesse_neu()
@@ -398,9 +438,9 @@ class Flaeche(QtWidgets.QWidget):
         return self.f.platte_groesse()
 
     def form(self):
-        """(Lochmuster, Zusatzrand in mm) der Platte, siehe anordnung.PLATTEN."""
+        """(Lochmuster, größter Zusatzrand in mm) des Plattenverbunds, siehe anordnung.PLATTEN."""
         import anordnung
-        return anordnung.platten_form(*self.platte())
+        return anordnung.verbund_muster(self.f.a.platten), anordnung.verbund_rand(self.f.a.platten)
 
     def groesse_neu(self):
         sp, ze = self.platte()
@@ -447,19 +487,24 @@ class Flaeche(QtWidgets.QWidget):
         else:
             return
         self.letztes = c
+        self.fuehrung = Fuehrung(c, 2 * self.f.breite.value())
         self.geaendert.emit()
 
     def mouseMoveEvent(self, e):
         c = self.anker(e.position())
+        if self.modus is not None and self.fuehrung is not None:
+            punkte, c = self.fuehrung.weiter(c)      # Zeile / Spalte halten
+        else:
+            punkte = None
         if c != self.maus:
             self.maus = c
             self.update()
-        if self.modus is None or c == self.letztes:
+        if self.modus is None or c == self.letztes or not punkte:
             return
         if self.modus == "malen":
-            self.f.hinzu(linie(self.letztes, c))
+            self.f.hinzu(punkte)
         else:
-            for z in linie(self.letztes, c):
+            for z in punkte:
                 self._radieren(z)
         self.letztes = c
         self.geaendert.emit()
@@ -472,6 +517,7 @@ class Flaeche(QtWidgets.QWidget):
 
     def mouseReleaseEvent(self, e):
         self.modus = None
+        self.fuehrung = None
 
     def leaveEvent(self, e):
         self.maus = None
@@ -505,8 +551,12 @@ class Flaeche(QtWidgets.QWidget):
         p.fillRect(self.rect(), self.palette().window())
         p.setPen(QtGui.QPen(QtGui.QColor(150, 145, 135), 1))
         p.setBrush(QtGui.QColor(237, 232, 220))
-        muster, rand = self.form()
-        p.drawRect(self.rect_px(-rand, -rand, sp * RASTER + rand, ze * RASTER + rand))
+        import anordnung
+        flaeche = QtGui.QPainterPath()
+        for platte in self.f.a.platten:                     # jede Platte des Verbunds
+            p.drawRect(self.rect_px(*anordnung.platte_rechteck(platte)))
+            flaeche.addRect(self.rect_px(*anordnung.platte_rechteck(platte)))
+        p.setClipPath(flaeche)                              # Rasterlinien nur auf den Platten
         # Rasterlinien (halbe nur im Halb-Modus) und Langlöcher
         halb = self.f.schritt() == 1
         for n in range(1, 2 * max(sp, ze)):
@@ -518,15 +568,13 @@ class Flaeche(QtWidgets.QWidget):
                 p.drawLine(self.px(n * E, 0), self.px(n * E, ze * RASTER))
             if n < 2 * ze:
                 p.drawLine(self.px(0, n * E), self.px(sp * RASTER, n * E))
+        p.setClipping(False)
         p.setPen(QtCore.Qt.NoPen)
         p.setBrush(QtGui.QColor(90, 86, 80))
         r = skadis.LOCH_B / 2 * self.zoom
-        for i in range(sp):
-            for j in range(ze):
-                if (i + j) % 2 == muster:
-                    x, y = RASTER / 2 + i * RASTER, RASTER / 2 + j * RASTER
-                    p.drawRoundedRect(self.rect_px(x - skadis.LOCH_B / 2, y - skadis.LOCH_L / 2,
-                                                   x + skadis.LOCH_B / 2, y + skadis.LOCH_L / 2), r, r)
+        for x, y in self.f.a.loecher:
+            p.drawRoundedRect(self.rect_px(x - skadis.LOCH_B / 2, y - skadis.LOCH_L / 2,
+                                           x + skadis.LOCH_B / 2, y + skadis.LOCH_L / 2), r, r)
         # Kappen der Wandbefestigung
         p.setPen(QtGui.QPen(QtGui.QColor(140, 135, 125), 1))
         p.setBrush(QtGui.QColor(250, 248, 242))
@@ -740,7 +788,8 @@ class ZeichenFenster(QtWidgets.QMainWindow):
                         self.zellen.add((i + dx, j + dy))
 
     def platte_groesse(self):
-        return self.a.p_spalten.value(), self.a.p_zeilen.value()
+        """(Spalten, Zeilen) des umschließenden Rasters aller Platten."""
+        return self.a.verbund_groesse()
 
     def kappen(self):
         """Mitten (mm) der Wandbefestigungs-Kappen, wenn sie in der Anordnung eingeblendet sind."""
@@ -782,6 +831,12 @@ class ZeichenFenster(QtWidgets.QMainWindow):
                      if anordnung.auf_kappe([(c0 * E, r0 * E, (c1 + 1) * E, (r1 + 1) * E) for c0, r0, c1, r1 in t["form"]],
                                             0.0, 0.0, self.kappen())}
         self.konflikte |= auf_kappe
+        # Plattenverbund: Teile in einer Lücke zwischen den Platten passen nicht
+        toleranz = skadis.ueberstand() + 0.05
+        self.konflikte |= {n for n, t in enumerate(self.teile)
+                           if not anordnung.auf_platten([(c0 * E, r0 * E, (c1 + 1) * E, (r1 + 1) * E)
+                                                         for c0, r0, c1, r1 in t["form"]], 0.0, 0.0,
+                                                        self.a.platten, toleranz)}
         anzahl = {}
         for t in self.teile:
             anzahl[t["art"]] = anzahl.get(t["art"], 0) + 1

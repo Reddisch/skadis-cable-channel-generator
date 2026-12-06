@@ -27,6 +27,7 @@ for the IKEA SKÅDIS pegboard. Output is **STEP** (base and lid, already in prin
 - Click a cable channel route together on the Skadis grid – it is turned into channels, elbows,
   T-pieces and crosses automatically
 - Interface in English and German (menu "Language / Sprache")
+- Colour profiles: your own colour for every part type, save and load profiles and share them as a file (menu "Colours")
 
 Not affiliated with IKEA. SKÅDIS is a trademark of Inter IKEA Systems B.V.
 
@@ -54,7 +55,8 @@ The last used values are remembered when closing.
 
 - **Dimensions in Skadis grid** (default): height and branch lengths in rows / columns of 20 mm instead of
   mm. Depth, back wall and cable openings stay in mm. Switching converts the values.
-- **View:** show/hide lid, pegboard, connectors and covers individually. Sliders lift the lid and the
+- **View:** show/hide lid, connectors, lock, pegboard and circuit board individually – with the "Show:"
+  buttons right above the 3D view (blue = visible). Sliders lift the lid and the
   covers; the connector slider turns the connectors by 90° in the first quarter (unlock) and then pulls
   them out.
 - **Export:** `*_unterteil.step` (base) and `*_deckel.step` (lid), optionally an assembly in mounted
@@ -83,6 +85,25 @@ The IKEA boards have 17 × 27 (36 × 56 cm), 27 × 27 (56 × 56 cm) or 37 × 27 
 hole in any of the four corners and a 20 mm margin to the first hole centre. "Wall mount in the corner holes"
 shows the round caps of the IKEA mounting (four hole positions near the corners); parts lying on them are marked.
 
+**Several boards:** **"+ left / + right / + top / + bottom"** attaches a board of the same size to the
+selected one; it snaps edge to edge. Two IKEA boards side by side give a continuous hole grid: exactly one
+column or row of holes is missing at the joint and the checkerboard pattern carries on – parts may span the
+joint. Slots of a part that lie exactly on the joint get no connector and no lock (view, VR, STEP, parts
+list) – the position is still valid. Select a board in the
+"Boards" list to change its size, move it by 2 cells (40 mm, the hole pattern stays the same) with ← → ↑ ↓ –
+parts on it move along – or remove it. Save/load, drawing window, VR and STEP export (one pegboard per board)
+take all boards into account.
+
+- **Channel into enclosure:** if the open end of a channel, elbow, T-piece or cross meets an enclosure wall
+  (flush or up to 2.5 mm into it), the enclosure is cut out there automatically: a pocket in the outer shape
+  of the channel (with lid, 0.3 mm clearance) and a passage as wide as the cable space (below the lid
+  tongues). This works for any number of channels from all sides; the spot no longer counts as an overlap.
+  Such enclosures get the suffix `_anschl…` in their file name.
+
+  ![Enclosure with channels from three sides (lids hidden)](docs/anschluss.png)
+
+- **Show:** buttons above the 3D view show/hide lids, connectors, lock and pegboard individually
+  (blue = visible).
 - Parts come from the **part editor** ("Add to arrangement" places the part on a free spot) or from the
   **Draw channel** window (at exactly the drawn spot).
 - **Click and drag a part** (otherwise left drag rotates the view), **arrow keys** move it, **Del** removes,
@@ -109,6 +130,8 @@ The button **"Draw channel …"** opens a top view of the pegboard (same size as
 
 - **Left click / drag** draws the route, **right** erases, **Shift+click** draws a straight line from the
   last point, **Ctrl+wheel** zooms, **Ctrl+Z** undoes.
+- While dragging, the row or column is held (in VR too), so you do not slip sideways. Only moving a full
+  channel width across turns the route – that way a corner is drawn in one stroke.
 - Every drawn cell stands for a block of **width × width** grid cells (width in columns, the same vertically
   and horizontally, at least 2).
 - **Grid:** whole or half columns/rows. With half ones the channel can be shifted by half a cell and
@@ -127,6 +150,19 @@ The button **"Draw channel …"** opens a top view of the pegboard (same size as
   stick out a bit more than 1 mm beyond the grid) or are too short.
 - **"Put on the pegboard"** places the parts at exactly this spot of the arrangement. The depth is set in
   the drawing window; back wall, board thickness and cut-off slots come from the part editor.
+
+## Colour profiles
+
+![Colour profiles](docs/farben_en.png)
+
+Menu **"Colours"** in the arrangement window: switch profiles quickly at the top, below is **"Edit colour profiles …"**.
+
+- One colour each for pegboard, channel, elbow, T-piece, cross, enclosure, lid, connector, lock,
+  circuit board preview and background. Changes show up in all windows right away; "Cancel" undoes them.
+- **"Default"** holds the familiar colours (blue / orange) and cannot be overwritten – keep changed colours
+  with **"Save as …"** as your own profile. Own profiles: save, delete, **export / import** as a `.json` file.
+- The active profile also applies to the VR view and to the colours in STEP assemblies (arrangement and
+  "assembly" in the part editor). The single parts for printing stay without colour.
 
 ## VR view
 
@@ -247,6 +283,7 @@ Fine dimensions (snap bead, tongue thickness, clearance, slot tolerance) are at 
 | `vr_ansicht.py` | VR view (OpenXR via pyopenxr), separate process |
 | `vr_menue.py` | Hand menu of the VR arrangement (Pillow) |
 | `vr_steuerung.py` | Connection arrangement ↔ VR view (TCP on 127.0.0.1 only) |
+| `farben.py` | Colour profiles (dialog, save / load, import / export) |
 | `i18n.py` | Translations German / English |
 
 ## License

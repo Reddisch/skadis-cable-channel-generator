@@ -117,18 +117,20 @@ class VRSteuerung(QtCore.QObject):
             return
         a = self.a
         import anordnung
-        sp, ze = a.p_spalten.value(), a.p_zeilen.value()
+        sp, ze = a.verbund_groesse()
         dicke = a.dicke()
-        key = (sp, ze, tuple(a.kappen), dicke)
+        key = (json.dumps(a.platten), tuple(a.kappen), dicke)
         if key != self.platte_key:
             self.platte_key = key
-            rand = anordnung.platten_form(sp, ze)[1]
+            rand = anordnung.verbund_rand(a.platten)
             with skadis.CAD_LOCK:
                 vv, vt = gui.netz(skadis.verbinder([(0.0, 0.0)], dicke))
+                av, at = gui.netz(skadis.abdeckung([(0.0, 0.0)], dicke))
             n = len(self.gesendet) + len(a.teile) + 1
             pfad = self._datei(f"platte_{n}_{sp}x{ze}", platte_v=a.platten_daten[0].astype(np.float32),
                                platte_t=a.platten_daten[1].astype(np.int32), verbinder_v=vv.astype(np.float32),
-                               verbinder_t=vt.astype(np.int32))
+                               verbinder_t=vt.astype(np.int32), abdeckung_v=av.astype(np.float32),
+                               abdeckung_t=at.astype(np.int32))
             self._schicke({"typ": "platte", "datei": pfad,
                            "box": [-rand, -rand, sp * RASTER + rand, ze * RASTER + rand]})
         teile = []
@@ -145,7 +147,13 @@ class VRSteuerung(QtCore.QObject):
                     self._schicke({"typ": "variante", "id": vid, "datei": pfad})
             teile.append(dict(id=self._tid(t), v=vid, x=t.x, y=t.y, rechteck=anordnung.grundriss(t.params),
                               tiefe=float(t.params.get("tiefe", 25)), warn=bool(t.warnung or t.fehler),
-                              gewaehlt=t is a.gewaehlt))
+                              gewaehlt=t is a.gewaehlt, art=t.params.get("art"),
+                              pts=[list(map(float, q)) for q in a.sichtbare_pts(t)]))     # ohne Stoßkanten
+        import farben
+        f = farben.fuer_vr()
+        if f != getattr(self, "farben_gesendet", None):
+            self.farben_gesendet = f
+            self._schicke({"typ": "farben", "farben": f})
         self._schicke({"typ": "szene", "teile": teile, "menue": self._menue()})
         self._zeichnung_senden()
 
@@ -166,10 +174,9 @@ class VRSteuerung(QtCore.QObject):
             for w in (t.fehler, t.warnung):
                 if w:
                     auswahl["warnungen"] += [x.strip() for x in w.split(";") if x.strip()]
-        sp, ze = a.p_spalten.value(), a.p_zeilen.value()
         return dict(auswahl=auswahl, schritt=int(a.schritt.currentData()), rueckgaengig=bool(self.verlauf),
                     rechnet=any(t.variante is None and not t.fehler for t in a.teile),
-                    kappen=a.befestigung.isChecked(), kappen_moeglich=(sp, ze) in anordnung.BEFESTIGUNG,
+                    kappen=a.befestigung.isChecked(), kappen_moeglich=any((p["sp"], p["ze"]) in anordnung.BEFESTIGUNG for p in a.platten),
                     zeichnen=self._zeichnen_info())
 
     def _zeichner(self):
@@ -295,6 +302,7 @@ class VRSteuerung(QtCore.QObject):
         z = self._zeichner()
         art = c.get("art")
         if art == "ende":
+            self.fuehrung = None
             return
         if c.get("x") is None:
             self.maus = None
@@ -308,14 +316,20 @@ class VRSteuerung(QtCore.QObject):
                 self.maus = p
                 self._zeichnung_senden()
             return
-        self.maus = p
         if art == "start" or z.flaeche.letztes is None:
             z.merken()
             punkte = [p]
+            self.fuehrung = kz.Fuehrung(p, 2 * z.breite.value())     # hält Zeile / Spalte beim Ziehen
         else:
-            if p == z.flaeche.letztes:
+            if getattr(self, "fuehrung", None) is None:
+                self.fuehrung = kz.Fuehrung(z.flaeche.letztes, 2 * z.breite.value())
+            punkte, p = self.fuehrung.weiter(p)
+            if not punkte or p == z.flaeche.letztes:
+                if p != getattr(self, "maus", None):
+                    self.maus = p
+                    self._zeichnung_senden()
                 return
-            punkte = kz.linie(z.flaeche.letztes, p)
+        self.maus = p
         if radieren:
             for q in punkte:
                 z.flaeche._radieren(q)

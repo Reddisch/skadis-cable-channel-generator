@@ -444,7 +444,8 @@ def verbinder_lagen(art, spalten, hoehe, richtung=None, versatz_x=0.0, versatz_y
 
 
 def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung=False, platte=PLATTE,
-            abgang_v=0.0, abgang_h=0.0, versatz_x=0.0, versatz_y=0.0, angeschnitten=False, platine=None):
+            abgang_v=0.0, abgang_h=0.0, versatz_x=0.0, versatz_y=0.0, angeschnitten=False, platine=None,
+            anschluesse=()):
     """Unterteil, Deckel, Langloch-Positionen und Außenmaße (B, H, T).
     platine: nur Gehäuse – dict wie PLATINE_STANDARD (Abstandsbolzen für eine Platine auf der Rückwand).
     dx/dy = Lage der Platinenmitte relativ zur Gehäusemitte.
@@ -452,7 +453,9 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
     aneinandergesetzte Teile ergänzen sich zu einem ganzen Langloch). Die Liste der Verbinder bleibt gleich.
     abgang_v / abgang_h: Länge der senkrechten / waagerechten Abgänge (nur Winkel, T-Stück, Kreuzung).
     versatz_x / versatz_y: Teil auf der Lochplatte verschieben (mm, + = rechts / oben; 10 = halbe, 20 = ganze
-    Spalte bzw. Zeile) – die Langlöcher wandern im Teil entsprechend mit."""
+    Spalte bzw. Zeile) – die Langlöcher wandern im Teil entsprechend mit.
+    anschluesse: nur Gehäuse – Kanalenden, die an eine Wand stoßen (siehe kanal_anschluss); das Gehäuse wird dort
+    ausgeschnitten, damit das Kanalende hineinpasst, und bekommt einen Durchgang für die Kabel."""
     if art not in RICHTUNGEN:
         raise ParameterFehler(tr("Unbekannte Art '{art}'.").format(art=art))
     if richtung not in RICHTUNGEN[art]:
@@ -532,6 +535,15 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
             box = cq.Workplane("XY").box(kw, WAND + 2, kh2, centered=False).translate((c - kw / 2, ys, boden))
         unterteil = unterteil.cut(box)
 
+    taschen = []
+    if art == "gehaeuse":
+        for a in anschluesse:
+            tasche, durchgang = kanal_anschluss(a, B, H, T, boden)
+            taschen.append(tasche)
+            unterteil = unterteil.cut(tasche)
+            if durchgang is not None:
+                unterteil = unterteil.cut(durchgang)
+
     # Langlöcher in der Rückwand
     # Lochmitte so weit von der Außenkante, dass der runde Freiraum für die Abdeckung ganz innerhalb
     # der Wände liegt (keine Ausfräsung in der Wand). In X ist das Teil dafür verbreitert (zugabe_x).
@@ -592,8 +604,42 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
         innen_b = (x1 - x0) if art == "gehaeuse" else B
         innen_h = (y1 - y0) if art == "gehaeuse" else H
         deckel = lueftungsschlitze(deckel, B / 2, H / 2, innen_b, innen_h, T)
+    for tasche in taschen:                       # Kanal mit Deckel höher als die Gehäusewand: Deckel mit ausschneiden
+        deckel = deckel.cut(tasche)
 
     return unterteil, deckel, pts, (B, H, T)
+
+
+ANSCHLUSS_SPIEL = 0.3    # Luft rund um ein Kanalende in der Gehäusetasche
+
+
+def kanal_anschluss(a, B, H, T, boden):
+    """Ausschnitte für ein Kanalende an einer Gehäusewand.
+    a = (wand, a_aussen, b_aussen, a_innen, b_innen, einschub, tiefe_kanal, boden_kanal): Spannen entlang der
+    Wand (mm im Gehäuse), einschub = so weit ragt das Kanalende über die Außenkante in die Wand.
+    Ergebnis: (Tasche für das Kanalende mit Deckel, Durchgang für die Kabel oder None)."""
+    wand, aa, ba, ai, bi, ein, tk, bk = a
+    s = ANSCHLUSS_SPIEL
+    t_tasche = max(float(ein), 0.0) + s                  # ab Außenkante nach innen
+    z_oben = float(tk) + DECKEL + s
+    z0, z1 = max(boden, float(bk)), min(float(tk), T - D_ZUNGE - 1.0)   # unter den Deckelzungen bleiben
+    innen = WAND + WULST + 1.0                           # durch Wand und Rastwulst
+
+    def kasten(n0, n1, l0, l1, za, ze):
+        """Quader: n = quer zur Wand (ab Außenkante nach innen), l = entlang der Wand."""
+        if wand == "links":
+            x0, x1, y0, y1 = n0, n1, l0, l1
+        elif wand == "rechts":
+            x0, x1, y0, y1 = B - n1, B - n0, l0, l1
+        elif wand == "unten":
+            x0, x1, y0, y1 = l0, l1, n0, n1
+        else:
+            x0, x1, y0, y1 = l0, l1, H - n1, H - n0
+        return cq.Workplane("XY").box(x1 - x0, y1 - y0, ze - za, centered=False).translate((x0, y0, za))
+
+    tasche = kasten(-1.0, t_tasche, aa - s, ba + s, -1.0, z_oben)
+    durchgang = kasten(-1.0, innen, ai, bi, z0, z1) if z1 - z0 >= 2.0 and bi - ai >= 2.0 else None
+    return tasche, durchgang
 
 
 # --------------------------------------------------------------------------------------
@@ -1226,16 +1272,22 @@ def export_verbinder(ordner):
     return p1, p2
 
 
-def export_baugruppe(unterteil, deckel, pts, name, ordner, platte=PLATTE):
-    """Baugruppe in Einbaulage (Unterteil + Deckel + Verbinder) als eine STEP-Datei."""
+BAUGRUPPE_FARBEN = {"unterteil": (0.3, 0.55, 0.85), "deckel": (0.92, 0.62, 0.25), "verbinder": (0.25, 0.25, 0.28),
+                    "abdeckung": (0.85, 0.85, 0.85)}
+
+
+def export_baugruppe(unterteil, deckel, pts, name, ordner, platte=PLATTE, farben=None):
+    """Baugruppe in Einbaulage (Unterteil + Deckel + Verbinder) als eine STEP-Datei.
+    farben: {unterteil/deckel/verbinder/abdeckung: (r, g, b) 0–1}, sonst Standardfarben."""
+    f = {**BAUGRUPPE_FARBEN, **(farben or {})}
     os.makedirs(ordner, exist_ok=True)
     asm = cq.Assembly(name=name)
-    asm.add(unterteil, name="Unterteil", color=cq.Color(0.3, 0.55, 0.85))
-    asm.add(deckel, name="Deckel", color=cq.Color(0.92, 0.62, 0.25))
+    asm.add(unterteil, name="Unterteil", color=cq.Color(*f["unterteil"]))
+    asm.add(deckel, name="Deckel", color=cq.Color(*f["deckel"]))
     v = verbinder(pts, platte)
     if v is not None:
-        asm.add(v, name="Verbinder", color=cq.Color(0.25, 0.25, 0.28))
-        asm.add(abdeckung(pts, platte), name="Abdeckung", color=cq.Color(0.85, 0.85, 0.85))
+        asm.add(v, name="Verbinder", color=cq.Color(*f["verbinder"]))
+        asm.add(abdeckung(pts, platte), name="Abdeckung", color=cq.Color(*f["abdeckung"]))
     p = os.path.join(ordner, f"{name}_baugruppe.step")
     asm.export(p)
     return p

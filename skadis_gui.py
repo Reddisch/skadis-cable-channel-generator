@@ -37,6 +37,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkMapper, vtkPolyDataMapper, 
 from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray  # noqa: E402
 
 import cadquery as cq  # noqa: E402
+import farben  # noqa: E402
 import i18n  # noqa: E402
 import skadis  # noqa: E402
 from i18n import T  # noqa: E402
@@ -57,13 +58,31 @@ RICHTUNG_TEXTE = {
     "gehaeuse": [("–", None)],
 }
 
-FARBE_UNTERTEIL = (0.30, 0.55, 0.85)
-FARBE_DECKEL = (0.92, 0.62, 0.25)
-FARBE_PLATTE = (0.93, 0.91, 0.86)
-FARBE_VERBINDER = (0.20, 0.20, 0.22)
-FARBE_ABDECKUNG = (0.80, 0.82, 0.84)
-FARBE_PLATINE = (0.13, 0.50, 0.28)
 FARBE_BAURAUM = (0.55, 0.85, 0.55)
+
+SCHALTER_STIL = ("QPushButton { padding: 3px 12px; }"
+                 "QPushButton:checked { background: #3d7cc9; color: white; border: 1px solid #2c5f9e;"
+                 " border-radius: 3px; }")
+
+
+def anzeige_schalter(text):
+    """Umschaltknopf zum Ein-/Ausblenden (blau = sichtbar). Gleiche Schnittstelle wie eine QCheckBox."""
+    b = QtWidgets.QPushButton(T(text))
+    b.setCheckable(True)
+    b.setChecked(True)
+    b.setStyleSheet(SCHALTER_STIL)
+    b.setToolTip(T("Ein-/ausblenden (blau = sichtbar)"))
+    return b
+
+
+def anzeige_leiste(knoepfe):
+    """Zeile „Anzeigen:“ mit den Umschaltknöpfen über der 3D-Ansicht."""
+    zeile = QtWidgets.QHBoxLayout()
+    zeile.addWidget(QtWidgets.QLabel(T("Anzeigen:")))
+    for b in knoepfe:
+        zeile.addWidget(b)
+    zeile.addStretch(1)
+    return zeile
 
 
 # --------------------------------------------------------------------------------------
@@ -368,6 +387,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.setWindowTitle(T("Teil-Editor"))
         self.resize(1400, 860)
         self.settings = QtCore.QSettings("SkadisGenerator", "GUI")
+        farben.melder.geaendert.connect(self._farben_neu)
 
         self.nr = 0
         self.rechner = None
@@ -516,16 +536,12 @@ class Hauptfenster(QtWidgets.QMainWindow):
 
         g3 = QtWidgets.QGroupBox(T("Ansicht"))
         f3 = QtWidgets.QFormLayout(g3)
-        self.zeige_deckel = QtWidgets.QCheckBox(T("Deckel anzeigen"))
-        self.zeige_deckel.setChecked(True)
-        self.zeige_platte = QtWidgets.QCheckBox(T("Skadis-Lochplatte anzeigen"))
-        self.zeige_platte.setChecked(True)
-        self.zeige_verbinder = QtWidgets.QCheckBox(T("Verbinder anzeigen"))
-        self.zeige_verbinder.setChecked(True)
-        self.zeige_abdeckung = QtWidgets.QCheckBox(T("Abdeckung anzeigen"))
-        self.zeige_abdeckung.setChecked(True)
-        self.zeige_platine = QtWidgets.QCheckBox(T("Platine + Bauraum anzeigen"))
-        self.zeige_platine.setChecked(True)
+        # Ein-/Ausblenden: Knöpfe über der 3D-Ansicht (siehe _vorschau_bereich)
+        self.zeige_deckel = anzeige_schalter("Deckel")
+        self.zeige_verbinder = anzeige_schalter("Verbinder")
+        self.zeige_abdeckung = anzeige_schalter("Verriegelung")
+        self.zeige_platte = anzeige_schalter("Lochplatte")
+        self.zeige_platine = anzeige_schalter("Platine + Bauraum")
         self.explosion = QtWidgets.QSlider(QtCore.Qt.Horizontal)
         self.explosion.setRange(0, 80)
         self.explosion.setValue(25)
@@ -537,11 +553,6 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.hub_abdeckung = QtWidgets.QSlider(QtCore.Qt.Horizontal)
         self.hub_abdeckung.setRange(0, 80)
         self.hub_abdeckung.setToolTip(T("Abdeckung aus der Einbaulage nach vorn abheben (mm)"))
-        f3.addRow(self.zeige_deckel)
-        f3.addRow(self.zeige_platte)
-        f3.addRow(self.zeige_verbinder)
-        f3.addRow(self.zeige_abdeckung)
-        f3.addRow(self.zeige_platine)
         f3.addRow(T("Deckel abheben:"), self.explosion)
         f3.addRow(T("Verbinder herausziehen:"), self.hub_verbinder)
         f3.addRow(T("Abdeckung abheben:"), self.hub_abdeckung)
@@ -879,13 +890,15 @@ class Hauptfenster(QtWidgets.QMainWindow):
         hilfe.setStyleSheet("color: gray")
         leiste.addWidget(hilfe)
         lay.addLayout(leiste)
+        lay.addLayout(anzeige_leiste([self.zeige_deckel, self.zeige_verbinder, self.zeige_abdeckung,
+                                      self.zeige_platte, self.zeige_platine]))
 
         self.vtk = QVTKRenderWindowInteractor(w)
         lay.addWidget(self.vtk, 1)
         self.ren = vtkRenderer()
         self.ren.GradientBackgroundOn()
-        self.ren.SetBackground(0.16, 0.18, 0.22)
-        self.ren.SetBackground2(0.36, 0.39, 0.45)
+        self.ren.SetBackground(*farben.f("hintergrund"))
+        self.ren.SetBackground2(*farben.f("hintergrund2"))
         self.vtk.GetRenderWindow().AddRenderer(self.ren)
         self.vtk.GetRenderWindow().SetMultiSamples(8)
         iren = self.vtk.GetRenderWindow().GetInteractor()
@@ -1004,6 +1017,21 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.info.setText(f"<span style='color:#c0392b'><b>{T('Fehler')}:</b> {text}</span>")
         self.statusBar().showMessage(T("Fehler in den Parametern"))
 
+    def _farben_neu(self):
+        """Farbprofil gewechselt: Hintergrund und vorhandene Teile neu einfärben (erstes Element = Fläche)."""
+        if getattr(self, "ren", None) is None:
+            return
+        self.ren.SetBackground(*farben.f("hintergrund"))
+        self.ren.SetBackground2(*farben.f("hintergrund2"))
+        if getattr(self, "ergebnis", None):
+            schluessel = {"u": farben.unterteil_key(self.ergebnis["params"]["art"]), "d": "deckel", "p": "platte",
+                          "v": "verbinder", "a": "abdeckung", "pl": "platine"}
+            for k, key in schluessel.items():
+                if self.actors.get(k):
+                    self.actors[k][0].GetProperty().SetColor(*farben.f(key))
+        if getattr(self, "_vtk_init", False):
+            self.vtk.GetRenderWindow().Render()
+
     def _fertig(self, nr, erg):
         if nr != self.nr:
             return
@@ -1014,13 +1042,14 @@ class Hauptfenster(QtWidgets.QMainWindow):
         for liste in self.actors.values():
             for a in liste:
                 self.ren.RemoveActor(a)
-        self.actors["u"] = actors(*erg["netz_u"], FARBE_UNTERTEIL)
-        self.actors["d"] = actors(*erg["netz_d"], FARBE_DECKEL)
-        self.actors["p"] = actors(*erg["netz_p"], FARBE_PLATTE, opacity=0.55, kanten=False) if erg["netz_p"] else []
+        self.actors["u"] = actors(*erg["netz_u"], farben.f(farben.unterteil_key(erg["params"]["art"])))
+        self.actors["d"] = actors(*erg["netz_d"], farben.f("deckel"))
+        self.actors["p"] = actors(*erg["netz_p"], farben.f("platte"), opacity=0.55, kanten=False) if erg["netz_p"] \
+            else []
         self.actors["v"] = []
         self.verbinder_lagen = []        # (Actor, x, y) je Verbinder – jeder dreht um seine eigene Achse
         if erg["netz_v"]:
-            vorlage = actors(*erg["netz_v"], FARBE_VERBINDER)
+            vorlage = actors(*erg["netz_v"], farben.f("verbinder"))
             for x, y in erg["pts"]:
                 for v in vorlage:
                     a = vtkActor()
@@ -1028,8 +1057,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
                     a.SetProperty(v.GetProperty())
                     self.actors["v"].append(a)
                     self.verbinder_lagen.append((a, x, y))
-        self.actors["a"] = actors(*erg["netz_a"], FARBE_ABDECKUNG) if erg["netz_a"] else []
-        self.actors["pl"] = actors(*erg["netz_pl"], FARBE_PLATINE) if erg.get("netz_pl") else []
+        self.actors["a"] = actors(*erg["netz_a"], farben.f("abdeckung")) if erg["netz_a"] else []
+        self.actors["pl"] = actors(*erg["netz_pl"], farben.f("platine")) if erg.get("netz_pl") else []
         self.actors["raum"] = actors(*erg["netz_raum"], FARBE_BAURAUM, opacity=0.18, kanten=False) \
             if erg.get("netz_raum") else []
         for liste in self.actors.values():
@@ -1109,7 +1138,9 @@ class Hauptfenster(QtWidgets.QMainWindow):
             with skadis.CAD_LOCK:
                 dateien = list(skadis.export(u, d, name, ordner, dims))
                 if self.baugruppe.isChecked():
-                    dateien.append(skadis.export_baugruppe(u, d, pts, name, ordner, p["platte"]))
+                    dateien.append(skadis.export_baugruppe(u, d, pts, name, ordner, p["platte"], farben={
+                        "unterteil": farben.f(farben.unterteil_key(p["art"])), "deckel": farben.f("deckel"),
+                        "verbinder": farben.f("verbinder"), "abdeckung": farben.f("abdeckung")}))
                 if self.mit_verbinder.isChecked():
                     dateien.extend(skadis.export_verbinder(ordner))
         except Exception as e:  # noqa: BLE001
@@ -1200,7 +1231,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
                     ausbau=self.hub_verbinder.value() / self.hub_verbinder.maximum(),
                     platte=self.zeige_platte.isChecked(),
                     sichtbar=dict(deckel=self.zeige_deckel.isChecked(), verbinder=self.zeige_verbinder.isChecked(),
-                                  abdeckung=self.zeige_abdeckung.isChecked()))
+                                  abdeckung=self.zeige_abdeckung.isChecked()),
+                    farben={**farben.fuer_vr(), "unterteil": list(farben.rgb(farben.unterteil_key(p["art"])))})
         pfad = os.path.join(tempfile.gettempdir(), "skadis_vr_szene.npz")
         np.savez_compressed(pfad, meta=np.array(json.dumps(meta)), **daten)
         self.vr = QtCore.QProcess(self)

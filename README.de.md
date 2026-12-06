@@ -27,6 +27,7 @@ für die IKEA-SKÅDIS-Lochplatte. Ausgabe als **STEP** (Unterteil und Deckel, sc
 - Kabelkanal-Verlauf am Skadis-Raster zusammenklicken – daraus werden automatisch Kanäle, Winkel,
   T-Stücke und Kreuzungen
 - Oberfläche auf Deutsch und Englisch (Menü „Sprache / Language“)
+- Farbprofile: eigene Farbe je Bauteil, Profile speichern, laden und als Datei weitergeben (Menü „Farben“)
 
 Nicht mit IKEA verbunden. SKÅDIS ist eine Marke von Inter IKEA Systems B.V.
 
@@ -54,7 +55,8 @@ Die zuletzt benutzten Werte werden beim Schließen gemerkt.
 
 - **Maße im Skadis-Raster** (Standard): Höhe und Länge der Abgänge in Zeilen bzw. Spalten à 20 mm statt
   in mm. Tiefe, Rückwand und Kabelöffnungen bleiben in mm. Beim Umschalten werden die Werte umgerechnet.
-- **Ansicht:** Deckel, Lochplatte, Verbinder und Abdeckung einzeln ein-/ausblenden. Schieberegler heben
+- **Ansicht:** Deckel, Verbinder, Verriegelung, Lochplatte und Platine einzeln ein-/ausblenden – mit den
+  Knöpfen „Anzeigen:“ direkt über der 3D-Ansicht (blau = sichtbar). Schieberegler heben
   Deckel und Abdeckung ab; der Verbinder-Regler dreht die Verbinder im ersten Viertel um 90° (entriegeln)
   und zieht sie danach heraus.
 - **Export:** `*_unterteil.step` und `*_deckel.step`, wahlweise zusätzlich eine Baugruppe in Einbaulage
@@ -85,6 +87,24 @@ Lochreihen, alle vier Ecken ohne Loch und 20 mm Rand bis zur ersten Lochmitte. �
 Ecklöchern“ blendet die runden Kappen der IKEA-Befestigung ein (vier Lochpositionen nahe den Ecken); Teile, die
 darauf liegen, werden markiert.
 
+**Mehrere Platten:** Mit **„+ links / + rechts / + oben / + unten“** wird eine gleich große Platte an die
+gewählte angehängt; sie rastet Kante an Kante ein. Zwei IKEA-Platten nebeneinander ergeben ein durchgehendes
+Lochraster: An der Fuge fehlt genau eine Lochspalte bzw. -zeile, das Schachbrettmuster läuft weiter – Teile
+können über die Fuge reichen. Langlöcher eines Teils, die genau auf der Stoßkante liegen, bekommen keinen
+Verbinder und keine Verriegelung (Anzeige, VR, STEP, Stückliste) – die Lage ist trotzdem gültig. In der Liste „Platten“ wählt man eine Platte aus: Größe ändern, mit ← → ↑ ↓ um 2 Felder (40 mm,
+Lochmuster bleibt gleich) verschieben – Teile darauf wandern mit – oder entfernen. Speichern/Laden, Zeichenfenster,
+VR und STEP-Export (eine Lochplatte je Platte) berücksichtigen alle Platten.
+
+- **Kanal an Gehäuse:** Stößt das offene Ende eines Kanals, Winkels, T-Stücks oder einer Kreuzung an eine
+  Gehäusewand (bündig oder bis 2,5 mm hinein), wird das Gehäuse dort automatisch ausgeschnitten: eine Tasche
+  in der Außenform des Kanals (mit Deckel, 0,3 mm Spiel) und ein Durchgang in Breite des Kabelraums (unterhalb
+  der Deckelzungen). Das gilt für beliebig viele Kanäle von allen Seiten; die Stelle zählt nicht als
+  Überschneidung. Solche Gehäuse bekommen im Dateinamen den Zusatz `_anschl…`.
+
+  ![Gehäuse mit Kanälen von drei Seiten (Deckel ausgeblendet)](docs/anschluss.png)
+
+- **Anzeigen:** Knöpfe über der 3D-Ansicht blenden Deckel, Verbinder, Verriegelung und Lochplatte einzeln
+  ein/aus (blau = sichtbar).
 - Teile kommen aus dem **Teil-Editor** („Zur Anordnung hinzufügen“ setzt das Teil auf einen freien Platz)
   oder aus dem Fenster **Kanal zeichnen** (an genau die gezeichnete Stelle).
 - **Teil anklicken und ziehen** (sonst dreht linkes Ziehen die Ansicht), **Pfeiltasten** verschieben,
@@ -111,6 +131,8 @@ Knopf **„Kanal zeichnen …“** öffnet eine Draufsicht der Lochplatte (gleic
 
 - **Links klicken / ziehen** zeichnet den Verlauf, **rechts** radiert, **Umschalt+Klick** zieht eine gerade
   Linie vom letzten Punkt, **Strg+Mausrad** zoomt, **Strg+Z** macht rückgängig.
+- Beim Ziehen bleibt die Zeile bzw. Spalte gehalten (auch in VR), man rutscht also nicht seitlich ab. Erst wer
+  um eine ganze Kanalbreite quer abweicht, biegt ab – so entsteht eine Ecke in einem Zug.
 - Jedes gezeichnete Feld steht für einen Block von **Breite × Breite** Rasterfeldern (Breite in Spalten,
   senkrecht und waagerecht gleich, mindestens 2).
 - **Raster:** ganze oder halbe Spalten/Zeilen. Mit halben kann der Kanal um ein halbes Feld versetzt liegen
@@ -129,6 +151,20 @@ Knopf **„Kanal zeichnen …“** öffnet eine Draufsicht der Lochplatte (gleic
   verbunden zu sein (die Wände ragen gut 1 mm über das Raster) oder sind zu kurz.
 - **„Auf die Lochplatte übernehmen“** setzt die Teile an genau diese Stelle der Anordnung. Tiefe stellt man
   im Zeichenfenster ein, Rückwand, Plattendicke und angeschnittene Langlöcher kommen aus dem Teil-Editor.
+
+## Farbprofile
+
+![Farbprofile](docs/farben_de.png)
+
+Menü **„Farben“** im Anordnungsfenster: oben das Profil schnell wechseln, darunter **„Farbprofile bearbeiten …“**.
+
+- Je eine Farbe für Lochplatte, Kanal, Winkel, T-Stück, Kreuzung, Gehäuse, Deckel, Verbinder, Verriegelung,
+  Platinen-Vorschau und Hintergrund. Änderungen sind sofort in allen Fenstern zu sehen; „Abbrechen“ nimmt sie zurück.
+- **„Standard“** sind die gewohnten Farben (blau / orange) und lassen sich nicht überschreiben – geänderte
+  Farben mit **„Speichern unter …“** als eigenes Profil sichern. Eigene Profile: Speichern, Löschen,
+  **Exportieren / Importieren** als `.json`-Datei.
+- Das aktive Profil gilt auch in der VR-Ansicht und für die Farben in STEP-Baugruppen (Anordnung und
+  „Baugruppe“ im Teil-Editor). Die Einzelteile zum Drucken bleiben ohne Farbe.
 
 ## VR-Ansicht
 
@@ -247,6 +283,7 @@ Feinmaße (Rastwulst, Zungendicke, Spiel, Langloch-Toleranz) stehen oben in `ska
 | `vr_ansicht.py` | VR-Ansicht (OpenXR über pyopenxr), eigener Prozess |
 | `vr_menue.py` | Handmenü der VR-Anordnung (Pillow) |
 | `vr_steuerung.py` | Verbindung Anordnung ↔ VR-Ansicht (TCP nur auf 127.0.0.1) |
+| `farben.py` | Farbprofile (Dialog, Speichern / Laden, Import / Export) |
 | `i18n.py` | Übersetzungen Deutsch / Englisch |
 
 ## Lizenz

@@ -30,11 +30,13 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
+from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkFiltersCore import vtkFeatureEdges, vtkPolyDataNormals
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkPropPicker, vtkRenderer
 
 import cadquery as cq
+import farben
 import i18n
 import skadis
 import skadis_gui as gui
@@ -88,10 +90,11 @@ _CODE = hashlib.sha1(open(skadis.__file__, "rb").read()).hexdigest()[:12]   # ne
 # --------------------------------------------------------------------------------------
 # Lochplatte als Dreiecksnetz (echte Langlöcher, ohne CAD)
 # --------------------------------------------------------------------------------------
-def platten_netz(spalten, zeilen, dicke, z_vorne, kappen=()):
+def platten_netz(spalten, zeilen, dicke, z_vorne, kappen=(), muster=None):
     """Platte 0..spalten*20 × 0..zeilen*20 (plus Zusatzrand), Vorderseite bei z_vorne, Langlöcher 5 × 15 mm
-    senkrecht."""
-    muster, rand = platten_form(spalten, zeilen)
+    senkrecht. muster: Lochmuster statt dem der Plattengröße (Plattenverbund)."""
+    m, rand = platten_form(spalten, zeilen)
+    muster = m if muster is None else muster
     n = 32
     w = np.arange(n) * 2 * math.pi / n
     c, s = np.cos(w), np.sin(w)
@@ -164,24 +167,174 @@ def platten_netz(spalten, zeilen, dicke, z_vorne, kappen=()):
     return np.vstack(teile_v), np.vstack(teile_t).astype(np.int64)
 
 
-def platten_loecher(spalten, zeilen):
+def platten_loecher(spalten, zeilen, muster=None):
     """Menge der Lochmitten (gerundet) der Platte."""
-    muster = platten_form(spalten, zeilen)[0]
+    muster = platten_form(spalten, zeilen)[0] if muster is None else muster
     return {(round(RASTER / 2 + i * RASTER, 3), round(RASTER / 2 + j * RASTER, 3))
             for i in range(spalten) for j in range(zeilen) if (i + j) % 2 == muster}
 
 
-def platte_cq(spalten, zeilen, dicke, kappen=()):
+def platte_cq(spalten, zeilen, dicke, kappen=(), muster=None):
     """Lochplatte als CAD-Körper (nur für den STEP-Export, dauert bei großen Platten etwas)."""
     B, H = spalten * RASTER, zeilen * RASTER
     r = platten_form(spalten, zeilen)[1]
     platte = cq.Workplane("XY").box(B + 2 * r, H + 2 * r, dicke, centered=False).translate((-r, -r, -dicke))
-    loecher = sorted(platten_loecher(spalten, zeilen))
+    loecher = sorted(platten_loecher(spalten, zeilen, muster))
     platte = platte.cut(cq.Workplane("XY").workplane(offset=-dicke - 1).pushPoints(loecher)
                         .slot2D(skadis.LOCH_L, skadis.LOCH_B, angle=90).extrude(dicke + 2))
     if kappen:
         platte = platte.union(cq.Workplane("XY").pushPoints(list(kappen)).circle(KAPPE_D / 2).extrude(KAPPE_H))
     return platte
+
+
+# --------------------------------------------------------------------------------------
+# Plattenverbund: mehrere Lochplatten nebeneinander
+# --------------------------------------------------------------------------------------
+# Eine Platte ist dict(sp, ze, gx, gy): Größe in Rasterfeldern und Lage ihres Felds links unten in ganzen
+# Rasterfeldern (20 mm). Alle Platten liegen auf einem gemeinsamen Raster mit einem gemeinsamen Schachbrett-
+# muster der Löcher – zwei IKEA-Platten Kante an Kante: zwischen den Lochfeldern bleibt genau ein Feld
+# (2 × 10 mm Rand), das Muster läuft über die Fuge weiter. Teile passen so auch über eine Fuge.
+SEITEN = {"rechts": (1, 0), "links": (-1, 0), "oben": (0, 1), "unten": (0, -1)}
+
+
+def feste_groesse(sp, ze):
+    """IKEA-Größen haben ein festes Lochmuster; eigene Größen bekommen das Muster des Verbunds."""
+    return any((s, z) == (sp, ze) for _, s, z, *_ in PLATTEN if s)
+
+
+def verbund_muster(platten):
+    """Gemeinsames Muster: Loch im Rasterfeld (I, J), wenn (I + J) % 2 == Ergebnis."""
+    p = platten[0]
+    return (platten_form(p["sp"], p["ze"])[0] + p["gx"] + p["gy"]) % 2
+
+
+def platte_muster(p, M):
+    if feste_groesse(p["sp"], p["ze"]):
+        return platten_form(p["sp"], p["ze"])[0]
+    return (M + p["gx"] + p["gy"]) % 2
+
+
+def platte_rechteck(p):
+    """Außenmaß (mm) einer Platte im Verbund, mit Zusatzrand."""
+    r = platten_form(p["sp"], p["ze"])[1]
+    return (p["gx"] * RASTER - r, p["gy"] * RASTER - r, (p["gx"] + p["sp"]) * RASTER + r,
+            (p["gy"] + p["ze"]) * RASTER + r)
+
+
+def verbund_box(platten):
+    """(Spalten, Zeilen) des umschließenden Rasters (nach normieren() beginnt es bei 0, 0)."""
+    return max(p["gx"] + p["sp"] for p in platten), max(p["gy"] + p["ze"] for p in platten)
+
+
+def verbund_rand(platten):
+    return max(platten_form(p["sp"], p["ze"])[1] for p in platten)
+
+
+def normieren(platten):
+    """Verbund so verschieben, dass das Raster bei (0, 0) beginnt. Ergebnis: Verschiebung (Felder)."""
+    dx, dy = -min(p["gx"] for p in platten), -min(p["gy"] for p in platten)
+    for p in platten:
+        p["gx"] += dx
+        p["gy"] += dy
+    return dx, dy
+
+
+def verbund_loecher(platten):
+    M = verbund_muster(platten)
+    out = set()
+    for p in platten:
+        for x, y in platten_loecher(p["sp"], p["ze"], platte_muster(p, M)):
+            out.add((round(x + p["gx"] * RASTER, 3), round(y + p["gy"] * RASTER, 3)))
+    return out
+
+
+def verbund_kappen(platten):
+    """Mitten (mm) der Wandbefestigungs-Kappen aller Platten."""
+    return [(x + p["gx"] * RASTER, y + p["gy"] * RASTER)
+            for p in platten for x, y in befestigung_mitten(p["sp"], p["ze"])]
+
+
+def verbund_netz(platten, dicke, z_vorne, mit_kappen=False):
+    M = verbund_muster(platten)
+    vs, ts, off = [], [], 0
+    for p in platten:
+        kappen = befestigung_mitten(p["sp"], p["ze"]) if mit_kappen else ()
+        v, t = platten_netz(p["sp"], p["ze"], dicke, z_vorne, kappen, platte_muster(p, M))
+        vs.append(v + np.array([p["gx"] * RASTER, p["gy"] * RASTER, 0.0]))
+        ts.append(t + off)
+        off += len(v)
+    return np.vstack(vs), np.vstack(ts)
+
+
+def verbund_cq(platten, dicke, mit_kappen=False):
+    """[(Name, CAD-Körper)] je Platte, schon an ihrer Stelle."""
+    M = verbund_muster(platten)
+    out = []
+    for i, p in enumerate(platten):
+        kappen = befestigung_mitten(p["sp"], p["ze"]) if mit_kappen else ()
+        k = platte_cq(p["sp"], p["ze"], dicke, kappen, platte_muster(p, M))
+        out.append((f"Lochplatte_{i + 1}" if len(platten) > 1 else "Lochplatte",
+                    k.translate((p["gx"] * RASTER, p["gy"] * RASTER, 0))))
+    return out
+
+
+def platten_ueberlappen(platten, neu=None, ohne=None):
+    """Überlappt die Platte neu (oder irgendeine) eine andere? ohne: Index, der nicht zählt."""
+    def schneiden(a, b):
+        return min(a[2], b[2]) - max(a[0], b[0]) > 0.05 and min(a[3], b[3]) - max(a[1], b[1]) > 0.05
+    if neu is not None:
+        r = platte_rechteck(neu)
+        return any(schneiden(r, platte_rechteck(p)) for i, p in enumerate(platten) if i != ohne)
+    return any(schneiden(platte_rechteck(a), platte_rechteck(b))
+               for i, a in enumerate(platten) for b in platten[i + 1:])
+
+
+def anhaengen(platten, k, seite, sp, ze):
+    """Neue Platte sp × ze bündig an Platte k (Seite rechts/links/oben/unten), Kante an Kante eingerastet:
+    rechts/links unten bündig, oben/unten links bündig. Ergebnis: dict oder None, wenn dort schon eine liegt."""
+    p = platten[k]
+    fuge = math.ceil((platten_form(p["sp"], p["ze"])[1] + platten_form(sp, ze)[1]) / RASTER - 1e-9)
+    sx, sy = SEITEN[seite]
+    neu = dict(sp=sp, ze=ze, gx=p["gx"], gy=p["gy"])
+    if sx > 0:
+        neu["gx"] = p["gx"] + p["sp"] + fuge
+    elif sx < 0:
+        neu["gx"] = p["gx"] - sp - fuge
+    elif sy > 0:
+        neu["gy"] = p["gy"] + p["ze"] + fuge
+    else:
+        neu["gy"] = p["gy"] - ze - fuge
+    # festes Lochmuster muss zum Verbund passen, sonst ein Feld entlang der Kante weiter
+    if feste_groesse(sp, ze) and (platten_form(sp, ze)[0] + neu["gx"] + neu["gy"]) % 2 != verbund_muster(platten):
+        neu["gy" if sx else "gx"] += 1
+    return None if platten_ueberlappen(platten, neu) else neu
+
+
+def auf_platten(rechtecke, x, y, platten, toleranz):
+    """Liegen alle Rechtecke (verschoben um x/y) auf den Platten? (Raster aus Prüfpunkten, ≤ 5 mm Abstand)"""
+    flaechen = [(a - toleranz, b - toleranz, c + toleranz, d + toleranz) for a, b, c, d in map(platte_rechteck, platten)]
+    for r in rechtecke:
+        x0, y0, x1, y1 = r[0] + x, r[1] + y, r[2] + x, r[3] + y
+        for px in np.linspace(x0, x1, max(2, int(math.ceil((x1 - x0) / 5.0)) + 1)):
+            for py in np.linspace(y0, y1, max(2, int(math.ceil((y1 - y0) / 5.0)) + 1)):
+                if not any(a <= px <= c and b <= py <= d for a, b, c, d in flaechen):
+                    return False
+    return True
+
+
+def in_fuge(x, y, platten):
+    """Liegt ein Langloch-Punkt (mm) auf einer Stoßkante zwischen Platten (bzw. im Rand) – also auf einer Platte,
+    aber in keinem Lochfeld? Dort gibt es kein Loch: kein Verbinder, aber auch kein Fehler."""
+    e = 1e-6
+    if any(p["gx"] * RASTER - e < x < (p["gx"] + p["sp"]) * RASTER + e and
+           p["gy"] * RASTER - e < y < (p["gy"] + p["ze"]) * RASTER + e for p in platten):
+        return False
+    return any(a - 0.5 <= x <= c + 0.5 and b - 0.5 <= y <= d + 0.5 for a, b, c, d in map(platte_rechteck, platten))
+
+
+def platten_name(p):
+    name = next((text for text, s, z, *_ in PLATTEN if (s, z) == (p["sp"], p["ze"])), None)
+    return T(name) if name else T("{sp} × {ze} Felder").format(sp=p["sp"], ze=p["ze"])
 
 
 # --------------------------------------------------------------------------------------
@@ -212,6 +365,72 @@ def grundriss(p):
         return [(0.0, 0.0, B, H)]
     except skadis.ParameterFehler:
         return []
+
+
+def kanal_enden(p):
+    """Offene Enden eines Kanals/Abzweigs im Grundriss-Koordinatensystem:
+    [(Seite, Lage der Stirnfläche quer zur Seite, a_außen, b_außen, a_innen, b_innen)] – Spannen entlang der
+    Stirnfläche, innen = Kabelraum zwischen den Wänden."""
+    if p.get("art") not in skadis.RICHTUNGEN or p["art"] == "gehaeuse":
+        return []
+    try:
+        if p["art"] in skadis.ABZWEIGE:
+            lay = skadis.abzweig_layout(p["art"], p["richtung"], p["spalten"], p["hoehe"], p["abgang_v"], p["abgang_h"])
+            x0, y0 = lay["bbox"][:2]
+            bx = tuple(v - (x0, y0)[i % 2] for i, v in enumerate(lay["bbox"]))
+            hohl = [(a - x0, b - y0, c - x0, d - y0) for a, b, c, d in lay["hohl"]]
+        else:
+            B, H = skadis.abmessungen(p["art"], p["spalten"], p["hoehe"], p["richtung"])
+            W = skadis.WAND
+            bx = (0.0, 0.0, B, H)
+            hohl = [(W, -1.0, B - W, H + 1.0)] if p["richtung"] == "vertikal" else [(-1.0, W, B + 1.0, H - W)]
+    except (skadis.ParameterFehler, KeyError):
+        return []
+    W = skadis.WAND
+    out = []
+    for r in hohl:
+        if r[3] > bx[3] + 0.1:
+            out.append(("oben", bx[3], r[0] - W, r[2] + W, r[0], r[2]))
+        if r[1] < bx[1] - 0.1:
+            out.append(("unten", bx[1], r[0] - W, r[2] + W, r[0], r[2]))
+        if r[2] > bx[2] + 0.1:
+            out.append(("rechts", bx[2], r[1] - W, r[3] + W, r[1], r[3]))
+        if r[0] < bx[0] - 0.1:
+            out.append(("links", bx[0], r[1] - W, r[3] + W, r[1], r[3]))
+    return out
+
+
+GEGENUEBER = {"oben": "unten", "unten": "oben", "links": "rechts", "rechts": "links"}
+EINSCHUB_MAX = skadis.WAND + 0.5      # so weit darf ein Kanalende in die Gehäusewand ragen (mm)
+EINSCHUB_LUECKE = 0.5                 # so weit darf es davor enden und gilt trotzdem als angeschlossen
+
+
+def anschluss_an(gehaeuse, gx, gy, kanal, kx, ky):
+    """Kanalenden von kanal (Lage kx/ky), die an eine Wand des Gehäuses (Lage gx/gy) stoßen –
+    als Parameter für skadis.kanal_anschluss (Gehäuse-Koordinaten)."""
+    r = grundriss(gehaeuse)
+    if not r:
+        return []
+    B, H = r[0][2], r[0][3]
+    W = skadis.WAND
+    out = []
+    for seite, n, aa, ba, ai, bi in kanal_enden(kanal):
+        wand = GEGENUEBER[seite]
+        if seite in ("oben", "unten"):
+            n, aa, ba, ai, bi = n + ky - gy, aa + kx - gx, ba + kx - gx, ai + kx - gx, bi + kx - gx
+            laenge = B
+        else:
+            n, aa, ba, ai, bi = n + kx - gx, aa + ky - gy, ba + ky - gy, ai + ky - gy, bi + ky - gy
+            laenge = H
+        # Einschub ab Außenkante der Wand: Kanalende „rechts“ stößt an die linke Gehäusewand (x = 0) usw.
+        ein = {"rechts": n, "links": B - n, "oben": n, "unten": H - n}[seite]
+        if not -EINSCHUB_LUECKE <= ein <= EINSCHUB_MAX:
+            continue
+        if ai < W - 0.01 or bi > laenge - W + 0.01 or aa < -0.5 or ba > laenge + 0.5:
+            continue                                  # Kanal passt nicht ganz an diese Wand
+        out.append([wand] + [round(v, 3) for v in (aa, ba, ai, bi, max(ein, 0.0))] +
+                   [float(kanal.get("tiefe", 25.0)), float(kanal.get("boden", 2.0))])
+    return out
 
 
 # Seiten nach einer Vierteldrehung im Uhrzeigersinn
@@ -262,13 +481,18 @@ def gedreht(p, uzs=True):
 
 def teil_name(p, hx=0.0, hy=0.0):
     vx, vy = (v + 0.0 for v in gui.kanonischer_versatz(-hx, -hy))       # + 0.0: kein „-0“ im Namen
-    return skadis.auto_name(p["art"], p["spalten"], p["hoehe"], p["tiefe"], p["richtung"], p["abgang_v"],
-                            p["abgang_h"], vx, vy, p.get("angeschnitten", False), p.get("platine"))
+    n = skadis.auto_name(p["art"], p["spalten"], p["hoehe"], p["tiefe"], p["richtung"], p["abgang_v"],
+                         p["abgang_h"], vx, vy, p.get("angeschnitten", False), p.get("platine"))
+    if p.get("anschluesse"):                  # Gehäuse mit Kanalanschlüssen: eigener Name je Ausschnitt-Satz
+        n += f"_anschl{len(p['anschluesse'])}-" + hashlib.sha1(
+            json.dumps(p["anschluesse"]).encode()).hexdigest()[:5]
+    return n
 
 
 def bauteil(p, hx, hy):
     """CAD-Körper einer Teil-Variante (Lochmuster im Teil um hx/hy verschoben, siehe skadis.loch_versatz)."""
-    return skadis.bauteil(**{**p, "kabel": tuple(p["kabel"]), "versatz_x": -hx, "versatz_y": -hy})
+    return skadis.bauteil(**{**p, "kabel": tuple(p["kabel"]), "versatz_x": -hx, "versatz_y": -hy,
+                             "anschluesse": tuple(tuple(a) for a in p.get("anschluesse", ()))})
 
 
 def berechne(p, hx, hy):
@@ -432,6 +656,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.mapper = {}            # (vkey, art) -> (Flächen-Mapper, Kanten-Mapper)
         self.actor_teil = {}
         self.platte_actor = None
+        self.platten = [dict(sp=27, ze=27, gx=0, gy=0)]   # Plattenverbund, siehe verbund_*()
+        self.p_aktiv = 0                                    # Platte, deren Größe die Felder zeigen
         self.kappen = []            # Mitten der Wandbefestigungs-Kappen (wenn eingeblendet)
         self.vr = None
         self.knecht = Rechenknecht()
@@ -448,6 +674,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.statusBar().showMessage(T("Teil anklicken und ziehen · Pfeiltasten verschieben · Entf entfernen · "
                                        "Strg+D duplizieren"))
         self._sprachmenue()
+        farben.menue_einrichten(self)
+        farben.melder.geaendert.connect(self._farben_neu)
         self._platte_laden()
         self._platte_neu()
         letzte = self.settings.value("letzte")
@@ -484,6 +712,31 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
                                       "den IKEA-Größen."))
         self.befestigung.setChecked(self.settings.value("befestigung", "false") == "true")
         f.addRow("", self.befestigung)
+        # weitere Platten anhängen
+        self.platten_liste = QtWidgets.QListWidget()
+        self.platten_liste.setMaximumHeight(78)
+        self.platten_liste.setToolTip(T("Platte wählen – Größe, Verschieben und Entfernen gelten für sie."))
+        self.platten_liste.currentRowChanged.connect(self._platte_gewaehlt)
+        f.addRow(T("Platten:"), self.platten_liste)
+        anh = QtWidgets.QHBoxLayout()
+        for seite in ("links", "rechts", "oben", "unten"):
+            b = QtWidgets.QPushButton("+ " + T(seite))
+            b.setToolTip(T("Gleich große Platte {s} an die gewählte anhängen (rastet Kante an Kante ein)").format(
+                s=T(seite)))
+            b.clicked.connect(lambda _=False, x=seite: self.platte_anhaengen(x))
+            anh.addWidget(b)
+        f.addRow(T("Anhängen:"), anh)
+        sch = QtWidgets.QHBoxLayout()
+        for text, dx, dy in (("←", -1, 0), ("→", 1, 0), ("↑", 0, 1), ("↓", 0, -1)):
+            b = QtWidgets.QPushButton(text)
+            b.setToolTip(T("Gewählte Platte um 2 Felder (40 mm) verschieben – Teile darauf wandern mit"))
+            b.clicked.connect(lambda _=False, x=dx, y=dy: self.platte_schieben(x, y))
+            sch.addWidget(b)
+        self.p_entfernen = QtWidgets.QPushButton(T("Entfernen"))
+        self.p_entfernen.setToolTip(T("Gewählte Platte entfernen (die Teile bleiben liegen)"))
+        self.p_entfernen.clicked.connect(self.platte_entfernen)
+        sch.addWidget(self.p_entfernen)
+        f.addRow(T("Platte:"), sch)
         lay.addWidget(g)
 
         g2 = QtWidgets.QGroupBox(T("Teile"))
@@ -552,15 +805,13 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
 
         g3 = QtWidgets.QGroupBox(T("Ansicht"))
         f3 = QtWidgets.QVBoxLayout(g3)
-        self.zeige_deckel = QtWidgets.QCheckBox(T("Deckel anzeigen"))
-        self.zeige_deckel.setChecked(True)
-        self.zeige_verbinder = QtWidgets.QCheckBox(T("Verbinder + Verriegelung anzeigen"))
-        self.zeige_verbinder.setChecked(True)
-        self.zeige_platte = QtWidgets.QCheckBox(T("Skadis-Lochplatte anzeigen"))
-        self.zeige_platte.setChecked(True)
-        for cb in (self.zeige_deckel, self.zeige_verbinder, self.zeige_platte):
+        # Ein-/Ausblenden: Knöpfe über der 3D-Ansicht (siehe _ansicht)
+        self.zeige_deckel = gui.anzeige_schalter("Deckel")
+        self.zeige_verbinder = gui.anzeige_schalter("Verbinder")
+        self.zeige_abdeckung = gui.anzeige_schalter("Verriegelung")
+        self.zeige_platte = gui.anzeige_schalter("Lochplatte")
+        for cb in (self.zeige_deckel, self.zeige_verbinder, self.zeige_abdeckung, self.zeige_platte):
             cb.toggled.connect(self._sichtbarkeit)
-            f3.addWidget(cb)
         self.vr_knopf = QtWidgets.QPushButton(T("In VR-Brille ansehen"))
         self.vr_knopf.clicked.connect(self.vr_umschalten)
         f3.addWidget(self.vr_knopf)
@@ -607,14 +858,16 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         hilfe.setStyleSheet("color: gray")
         leiste.addWidget(hilfe)
         lay.addLayout(leiste)
+        lay.addLayout(gui.anzeige_leiste([self.zeige_deckel, self.zeige_verbinder, self.zeige_abdeckung,
+                                          self.zeige_platte]))
 
         self.vtk = QVTKRenderWindowInteractor(w)
         self.vtk.setFocusPolicy(QtCore.Qt.StrongFocus)
         lay.addWidget(self.vtk, 1)
         self.ren = vtkRenderer()
         self.ren.GradientBackgroundOn()
-        self.ren.SetBackground(0.16, 0.18, 0.22)
-        self.ren.SetBackground2(0.36, 0.39, 0.45)
+        self.ren.SetBackground(*farben.f("hintergrund"))
+        self.ren.SetBackground2(*farben.f("hintergrund2"))
         self.vtk.GetRenderWindow().AddRenderer(self.ren)
         self.vtk.GetRenderWindow().SetMultiSamples(8)
         self.stil = Stil(self)
@@ -657,7 +910,95 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
     def _platte_laden(self):
         sp = int(self.settings.value("spalten", 27))
         ze = int(self.settings.value("zeilen", 27))
-        self._setze_platte(sp, ze)
+        try:
+            platten = [dict(sp=int(p["sp"]), ze=int(p["ze"]), gx=int(p["gx"]), gy=int(p["gy"]))
+                       for p in json.loads(self.settings.value("platten", "") or "[]")]
+        except (TypeError, ValueError, KeyError):
+            platten = []
+        self.platten = platten or [dict(sp=sp, ze=ze, gx=0, gy=0)]
+        self.p_aktiv = 0
+        self._setze_platte(self.platten[0]["sp"], self.platten[0]["ze"])
+        self._platten_liste_neu()
+
+    def _platten_liste_neu(self):
+        self.platten_liste.blockSignals(True)
+        self.platten_liste.clear()
+        for i, p in enumerate(self.platten):
+            self.platten_liste.addItem(f"{i + 1}. {platten_name(p)}")
+        self.platten_liste.setCurrentRow(self.p_aktiv)
+        self.platten_liste.blockSignals(False)
+        self.p_entfernen.setEnabled(len(self.platten) > 1)
+
+    def _platte_gewaehlt(self, zeile):
+        if 0 <= zeile < len(self.platten):
+            self.p_aktiv = zeile
+            self._setze_platte(self.platten[zeile]["sp"], self.platten[zeile]["ze"])
+            self._platte_info()
+
+    def _verbund_verschieben(self, dx, dy, teile=None):
+        """Teile um dx/dy Rasterfelder mitnehmen (Verbund normiert oder Platte verschoben)."""
+        if not (dx or dy):
+            return
+        for t in (self.teile if teile is None else teile):
+            t.x += dx * RASTER
+            t.y += dy * RASTER
+            self._lage_setzen(t)
+            if t.variante is not None:
+                self._variante_pruefen(t)
+
+    def _teile_auf(self, p):
+        """Teile, deren Mitte auf der Platte p liegt."""
+        x0, y0, x1, y1 = platte_rechteck(p)
+        out = []
+        for t in self.teile:
+            r = grundriss(t.params)
+            if r:
+                mx = t.x + (min(a[0] for a in r) + max(a[2] for a in r)) / 2
+                my = t.y + (min(a[1] for a in r) + max(a[3] for a in r)) / 2
+                if x0 <= mx <= x1 and y0 <= my <= y1:
+                    out.append(t)
+        return out
+
+    def platte_anhaengen(self, seite):
+        p = self.platten[self.p_aktiv]
+        neu = anhaengen(self.platten, self.p_aktiv, seite, p["sp"], p["ze"])
+        if neu is None:
+            self.statusBar().showMessage(T("Dort liegt schon eine Platte."), 6000)
+            return
+        self.platten.append(neu)
+        self._verbund_verschieben(*normieren(self.platten))
+        self.p_aktiv = len(self.platten) - 1
+        self._platten_liste_neu()
+        self._platte_neu()
+        self.einpassen()
+        self.statusBar().showMessage(T("Platte angehängt."), 6000)
+
+    def platte_schieben(self, dx, dy):
+        p = self.platten[self.p_aktiv]
+        neu = dict(p, gx=p["gx"] + 2 * dx, gy=p["gy"] + 2 * dy)        # 2 Felder: Lochmuster bleibt gleich
+        if platten_ueberlappen(self.platten, neu, ohne=self.p_aktiv):
+            self.statusBar().showMessage(T("Dort liegt schon eine Platte."), 6000)
+            return
+        mit = self._teile_auf(p)
+        self.platten[self.p_aktiv] = neu
+        self._verbund_verschieben(2 * dx, 2 * dy, mit)
+        self._verbund_verschieben(*normieren(self.platten))
+        self._platte_neu()
+
+    def platte_entfernen(self):
+        if len(self.platten) < 2:
+            return
+        del self.platten[self.p_aktiv]
+        self.p_aktiv = min(self.p_aktiv, len(self.platten) - 1)
+        self._verbund_verschieben(*normieren(self.platten))
+        self._setze_platte(self.platten[self.p_aktiv]["sp"], self.platten[self.p_aktiv]["ze"])
+        self._platten_liste_neu()
+        self._platte_neu()
+        self.einpassen()
+
+    def verbund_groesse(self):
+        """(Spalten, Zeilen) des umschließenden Rasters aller Platten."""
+        return verbund_box(self.platten)
 
     def _setze_platte(self, sp, ze):
         for w in (self.p_spalten, self.p_zeilen, self.groesse):
@@ -678,28 +1019,44 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             self._setze_platte(sp, ze)
             self._platte_neu()
 
+    def _platte_info(self):
+        sp, ze = self.p_spalten.value(), self.p_zeilen.value()
+        text = T("{b} × {h} mm, {n} Löcher").format(
+            b=i18n.zahl(f"{sp * RASTER + 2 * platten_form(sp, ze)[1]:g}"),
+            h=i18n.zahl(f"{ze * RASTER + 2 * platten_form(sp, ze)[1]:g}"), n=len(platten_loecher(sp, ze)))
+        if len(self.platten) > 1:
+            r = [platte_rechteck(p) for p in self.platten]
+            text += "<br>" + T("Zusammen: {n} Platten, {b} × {h} mm, {l} Löcher").format(
+                n=len(self.platten), b=i18n.zahl(f"{max(a[2] for a in r) - min(a[0] for a in r):g}"),
+                h=i18n.zahl(f"{max(a[3] for a in r) - min(a[1] for a in r):g}"), l=len(self.loecher))
+        if platten_ueberlappen(self.platten):
+            text += "<br><span style='color:#e65a50'>⚠ " + T("Platten überlappen") + "</span>"
+        self.p_info.setText(text)
+
     def _platte_neu(self, *_):
         sp, ze = self.p_spalten.value(), self.p_zeilen.value()
         self.groesse.blockSignals(True)
         self.groesse.setCurrentIndex(self._groesse_index(sp, ze))
         self.groesse.blockSignals(False)
-        self.p_info.setText(T("{b} × {h} mm, {n} Löcher").format(
-            b=i18n.zahl(f"{sp * RASTER + 2 * platten_form(sp, ze)[1]:g}"),
-            h=i18n.zahl(f"{ze * RASTER + 2 * platten_form(sp, ze)[1]:g}"), n=len(platten_loecher(sp, ze))))
+        self.p_aktiv = min(self.p_aktiv, len(self.platten) - 1)
+        if (self.platten[self.p_aktiv]["sp"], self.platten[self.p_aktiv]["ze"]) != (sp, ze):
+            self.platten[self.p_aktiv].update(sp=sp, ze=ze)       # Größe der gewählten Platte geändert
+            self._platten_liste_neu()
         if self.platte_actor is not None:
             self.ren.RemoveActor(self.platte_actor)
-        self.befestigung.setEnabled((sp, ze) in BEFESTIGUNG)
-        self.kappen = befestigung_mitten(sp, ze) if self.befestigung.isChecked() else []
-        self.platten_daten = platten_netz(sp, ze, self.dicke(), -gui.PLATTE_ABSTAND, self.kappen)
+        self.befestigung.setEnabled(any((p["sp"], p["ze"]) in BEFESTIGUNG for p in self.platten))
+        self.kappen = verbund_kappen(self.platten) if self.befestigung.isChecked() else []
+        self.platten_daten = verbund_netz(self.platten, self.dicke(), -gui.PLATTE_ABSTAND, self.befestigung.isChecked())
         m = vtkPolyDataMapper()
         m.SetInputData(gui.polydata(*self.platten_daten))
         self.platte_actor = vtkActor()
         self.platte_actor.SetMapper(m)
-        self.platte_actor.GetProperty().SetColor(*gui.FARBE_PLATTE)
+        self.platte_actor.GetProperty().SetColor(*farben.f("platte"))
         self.platte_actor.PickableOff()
         self.platte_actor.SetVisibility(self.zeige_platte.isChecked())
         self.ren.AddActor(self.platte_actor)
-        self.loecher = platten_loecher(sp, ze)
+        self.loecher = verbund_loecher(self.platten)
+        self._platte_info()
         if self.zeichner is not None:             # Zeichenfläche an die neue Plattengröße anpassen
             self.zeichner.flaeche.groesse_neu()
             self.zeichner.neu_berechnen()
@@ -711,7 +1068,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
 
     # ---------------- Kamera ----------------
     def _kamera(self, richtung, oben):
-        sp, ze = self.p_spalten.value(), self.p_zeilen.value()
+        sp, ze = self.verbund_groesse()
         c = self.ren.GetActiveCamera()
         mitte = np.array([sp * RASTER / 2, ze * RASTER / 2, 0.0])
         c.SetFocalPoint(*mitte)
@@ -878,8 +1235,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
     def _ursprung(self, teil):
         """Eine Lage (x, y) der Standard-Variante, bei der ihre Langlöcher auf Plattenlöcher treffen."""
         px, py = self.basis[teil.pkey]
-        muster = platten_form(self.p_spalten.value(), self.p_zeilen.value())[0]    # Feld links unten ohne Loch:
-        return RASTER / 2 + muster * RASTER - px, RASTER / 2 - py                 # erstes Loch eine Spalte weiter
+        muster = verbund_muster(self.platten)       # Feld links unten ohne Loch: erstes Loch eine Spalte weiter
+        return RASTER / 2 + muster * RASTER - px, RASTER / 2 - py
 
     def einrasten(self, teil, x, y, s=None):
         if teil.pkey not in self.basis:
@@ -1002,7 +1359,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
     def _actors_aus(self, teil, vkey):
         daten = self.varianten[vkey]
         self._actors_weg(teil)
-        for art, key in (("u", "netz_u"), ("d", "netz_d"), ("v", "netz_v"), ("a", "netz_a")):
+        for art, key in (("u", "netz_u"), ("d", "netz_d")):
             mk = (vkey, art)
             if mk not in self.mapper:
                 self.mapper[mk] = _mapper(*daten[key])
@@ -1019,24 +1376,85 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
                 self.actor_teil[a] = teil
                 self.ren.AddActor(a)
         teil.variante = vkey
+        self._verbinder_actors(teil)
         self._lage_setzen(teil)
         self._farben(teil)
         self._sichtbarkeit()
 
+    def sichtbare_pts(self, teil):
+        """Langloch-Punkte (im Teil) mit Verbinder – ohne die auf einer Stoßkante zwischen zwei Platten."""
+        pts = self.varianten.get(teil.variante, {}).get("pts", []) if teil.variante is not None else []
+        return [(px, py) for px, py in pts if not in_fuge(px + teil.x, py + teil.y, self.platten)]
+
+    def _einzel(self, dicke):
+        """Mapper für einen Verbinder und eine Verriegelung im Ursprung (je Plattendicke einmal)."""
+        cache = self.__dict__.setdefault("_einzel_cache", {})
+        if dicke not in cache:
+            with skadis.CAD_LOCK:
+                v = gui.netz(skadis.verbinder([(0.0, 0.0)], dicke))
+                a = gui.netz(skadis.abdeckung([(0.0, 0.0)], dicke))
+            cache[dicke] = {"v": _mapper(*v), "a": _mapper(*a)}
+        return cache[dicke]
+
+    def _verbinder_actors(self, teil):
+        """Verbinder + Verriegelung je Langloch einzeln – auf Stoßkanten entfallen sie."""
+        for a, typ in teil.actors:
+            if typ[0] in "va":
+                self.ren.RemoveActor(a)
+                self.actor_teil.pop(a, None)
+        teil.actors = [(a, typ) for a, typ in teil.actors if typ[0] not in "va"]
+        pts = self.sichtbare_pts(teil)
+        teil.sicht = tuple(pts)
+        if not pts:
+            return
+        einzel = self._einzel(float(teil.params.get("platte", skadis.PLATTE)))
+        zeige = {"v": self.zeige_verbinder.isChecked(), "a": self.zeige_abdeckung.isChecked()}
+        for px, py in pts:
+            M = vtkMatrix4x4()
+            M.SetElement(0, 3, px)
+            M.SetElement(1, 3, py)
+            for art in "va":
+                fl, ka = einzel[art]
+                for m, typ in ((fl, art), (ka, art + "e")):
+                    a = vtkActor()
+                    a.SetMapper(m)
+                    if typ == art:
+                        a.GetProperty().SetSpecular(0.25)
+                        a.GetProperty().SetSpecularPower(25)
+                    else:
+                        a.GetProperty().SetLineWidth(1.2)
+                    a.SetUserMatrix(M)
+                    a.SetPosition(teil.x, teil.y, 0.0)
+                    a.SetVisibility(zeige[art])
+                    teil.actors.append((a, typ))
+                    self.actor_teil[a] = teil
+                    self.ren.AddActor(a)
+
     def _farben(self, teil):
         gewaehlt = teil is self.gewaehlt
         rot = bool(teil.fehler or teil.warnung)
-        farben = {"u": FARBE_FEHLER if rot else (FARBE_WAHL if gewaehlt else gui.FARBE_UNTERTEIL),
-                  "d": FARBE_FEHLER if rot else (DECKEL_WAHL if gewaehlt else gui.FARBE_DECKEL),
-                  "v": gui.FARBE_VERBINDER, "a": gui.FARBE_ABDECKUNG}
+        f = farben.f
+        farbe = {"u": FARBE_FEHLER if rot else (FARBE_WAHL if gewaehlt else f(farben.unterteil_key(teil.params["art"]))),
+                 "d": FARBE_FEHLER if rot else (DECKEL_WAHL if gewaehlt else f("deckel")),
+                 "v": f("verbinder"), "a": f("abdeckung")}
         for a, typ in teil.actors:
             p = a.GetProperty()
             if typ.endswith("e"):
                 p.SetColor(*(KANTE_WAHL if gewaehlt and typ in ("ue", "de") else (0.12, 0.12, 0.14)))
                 p.SetLineWidth(2.5 if gewaehlt and typ in ("ue", "de") else 1.2)
             else:
-                p.SetColor(*farben[typ])
+                p.SetColor(*farbe[typ])
             p.SetOpacity(1.0)
+
+    def _farben_neu(self):
+        """Farbprofil gewechselt / im Dialog geändert: alles neu einfärben."""
+        self.ren.SetBackground(*farben.f("hintergrund"))
+        self.ren.SetBackground2(*farben.f("hintergrund2"))
+        if self.platte_actor is not None:
+            self.platte_actor.GetProperty().SetColor(*farben.f("platte"))
+        for t in self.teile:
+            self._farben(t)
+        self._render()
 
     def _sichtbarkeit(self, *_):
         if self.platte_actor is not None:
@@ -1045,8 +1463,10 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             for a, typ in t.actors:
                 if typ[0] == "d":
                     a.SetVisibility(self.zeige_deckel.isChecked())
-                elif typ[0] in ("v", "a"):
+                elif typ[0] == "v":
                     a.SetVisibility(self.zeige_verbinder.isChecked())
+                elif typ[0] == "a":
+                    a.SetVisibility(self.zeige_abdeckung.isChecked())
         self._render()
 
     def _platz_suchen(self, teil):
@@ -1057,7 +1477,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         B = max(r[2] for r in rechtecke)
         H = max(r[3] for r in rechtecke)
         x0, y0 = self._ursprung(teil)
-        W, Hp = self.p_spalten.value() * RASTER, self.p_zeilen.value() * RASTER
+        W, Hp = (n * RASTER for n in self.verbund_groesse())
+        toleranz = skadis.ueberstand() + 0.05
         kand = []
         vorbild = getattr(teil, "vorbild", None)
         if vorbild is not None:
@@ -1074,7 +1495,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             # auf das Raster der Standardlage, aber ganz auf der Platte
             ex = x0 + math.ceil((x - x0) / RASTER - 1e-9) * RASTER
             ey = y0 + math.floor((y - y0) / RASTER + 1e-9) * RASTER
-            if ex < -1e-6 or ey < -1e-6 or ex + B > W + 1e-6 or ey + H > Hp + 1e-6:
+            if ex < -1e-6 or ey < -1e-6 or ex + B > W + 1e-6 or ey + H > Hp + 1e-6 or \
+                    not auf_platten(rechtecke, ex, ey, self.platten, toleranz):
                 continue
             if not any(self._ueberlappen(rechtecke, ex, ey, o) for o in self.teile if o is not teil and not o.neu):
                 teil.x, teil.y = ex, ey
@@ -1090,24 +1512,52 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
                     return True
         return False
 
+    def _anschluesse_aktualisieren(self):
+        """Gehäuse: Kanalenden, die an eine Wand stoßen -> Ausschnitt + Kabeldurchgang (Teilparameter
+        „anschluesse“). Solche Paare gelten nicht als Überlappung."""
+        self.anschluss_paare = set()
+        kanaele = [k for k in self.teile if k.params["art"] != "gehaeuse" and not k.neu and not k.fehler]
+        for g in self.teile:
+            if g.params["art"] != "gehaeuse" or g.neu:
+                continue
+            neu = []
+            for k in kanaele:
+                a = anschluss_an(g.params, g.x, g.y, k.params, k.x, k.y)
+                if a:
+                    neu += a
+                    self.anschluss_paare.add((id(g), id(k)))
+            neu.sort()
+            if neu == g.params.get("anschluesse", []):
+                continue
+            alt = g.pkey
+            g.params = {k: v for k, v in g.params.items() if k != "anschluesse"}   # neues dict: der Rechen-
+            if neu:                                                               # Thread hält evtl. das alte
+                g.params["anschluesse"] = neu
+            g.pkey = pschluessel(g.params)
+            if alt in self.basis and g.pkey not in self.basis:
+                self.basis[g.pkey] = self.basis[alt]      # Ausschnitte ändern die Langlöcher nicht
+            self._variante_pruefen(g)
+
     def _pruefen(self):
         """Überlappungen, Überstand über die Platte und Verbinder ohne Plattenloch markieren."""
-        W, Hp = self.p_spalten.value() * RASTER, self.p_zeilen.value() * RASTER
+        self._anschluesse_aktualisieren()
+        paare = self.anschluss_paare
+        toleranz = skadis.ueberstand() + 0.05
         fertige = [t for t in self.teile if t.variante is not None]
         for t in fertige:
             meldungen = []
             rechtecke = grundriss(t.params)
-            # Wandüberstand über das Raster darf über die Plattenkante ragen, ebenso der Zusatzrand der Platte
-            rand = skadis.ueberstand() + 0.05 + platten_form(self.p_spalten.value(), self.p_zeilen.value())[1]
-            if any(r[0] + t.x < -rand or r[1] + t.y < -rand or r[2] + t.x > W + rand or r[3] + t.y > Hp + rand
-                   for r in rechtecke):
+            # Wandüberstand über das Raster darf über die Plattenkante ragen; der Zusatzrand gehört zur Platte
+            if not auf_platten(rechtecke, t.x, t.y, self.platten, toleranz):
                 meldungen.append(T("ragt über die Lochplatte"))
             andere = [i + 1 for i, o in enumerate(self.teile) if o is not t and o.variante is not None
+                      and (id(t), id(o)) not in paare and (id(o), id(t)) not in paare
                       and self._ueberlappen(rechtecke, t.x, t.y, o)]
             if andere:
                 meldungen.append(T("überlappt mit Teil {n}").format(n=", ".join(map(str, andere))))
-            pts = self.varianten[t.variante].get("pts", [])
-            ohne = sum((round(px + t.x, 3), round(py + t.y, 3)) not in self.loecher for px, py in pts)
+            if tuple(self.sichtbare_pts(t)) != getattr(t, "sicht", None):
+                self._verbinder_actors(t)          # Stoßkante: Verbinder dort weglassen
+            ohne = sum((round(px + t.x, 3), round(py + t.y, 3)) not in self.loecher for px, py in t.sicht)
             if ohne:
                 meldungen.append(T("{n} Verbinder ohne Loch in der Platte").format(n=ohne))
             if auf_kappe(rechtecke, t.x, t.y, self.kappen):
@@ -1158,7 +1608,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         rechtecke = grundriss(t.params)
         oben = t.y + (max(r[3] for r in rechtecke) if rechtecke else 0.0)
         sp = round(t.x / (RASTER / 2)) / 2 + 1
-        ze = round((self.p_zeilen.value() * RASTER - oben) / (RASTER / 2)) / 2 + 1
+        ze = round((self.verbund_groesse()[1] * RASTER - oben) / (RASTER / 2)) / 2 + 1
         return T("Spalte {x}, Zeile {y}").format(x=self._zahl(sp), y=self._zahl(ze))
 
     @staticmethod
@@ -1205,7 +1655,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
     # ---------------- Speichern / Laden ----------------
     def _daten(self):
         return dict(format="skadis-anordnung", version=1,
-                    platte=dict(spalten=self.p_spalten.value(), zeilen=self.p_zeilen.value()),
+                    platte=dict(spalten=self.platten[0]["sp"], zeilen=self.platten[0]["ze"]),
+                    platten=[dict(p) for p in self.platten],
                     teile=[dict(params=t.params, x=round(t.x, 4), y=round(t.y, 4)) for t in self.teile])
 
     def _aus_daten(self, d):
@@ -1216,7 +1667,12 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.teile = []
         self.gewaehlt = None
         pl = d.get("platte", {})
-        self._setze_platte(int(pl.get("spalten", 28)), int(pl.get("zeilen", 28)))
+        platten = [dict(sp=int(p["sp"]), ze=int(p["ze"]), gx=int(p["gx"]), gy=int(p["gy"]))
+                   for p in d.get("platten") or []]
+        self.platten = platten or [dict(sp=int(pl.get("spalten", 28)), ze=int(pl.get("zeilen", 28)), gx=0, gy=0)]
+        self.p_aktiv = 0
+        self._setze_platte(self.platten[0]["sp"], self.platten[0]["ze"])
+        self._platten_liste_neu()
         self._platte_neu()
         for e in d.get("teile", []):
             t = Teil(basis_params(e["params"]), float(e["x"]), float(e["y"]), neu=False)
@@ -1298,7 +1754,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         tab.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         lay.addWidget(tab)
         n_teile = sum(g[2] for g in gruppen)
-        n_verb = sum(g[2] * len(g[3]["pts"]) for g in gruppen)
+        n_verb = sum(len(self.sichtbare_pts(t)) for t in self.teile if t.variante is not None and not t.fehler
+                     and "fehler" not in self.varianten.get(t.variante, {"fehler": 1}))   # ohne Stoßkanten
         summe = T("Summe: {t} Teile ({v} verschiedene), {n} Verbinder + {n} Verriegelungen").format(
             t=n_teile, v=len(gruppen), n=n_verb)
         lay.addWidget(QtWidgets.QLabel(summe))
@@ -1382,24 +1839,28 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
                         return
                     if t.fehler or t.variante is None or "fehler" in self.varianten[t.variante]:
                         continue
-                    if t.variante not in koerper:
+                    pts = self.sichtbare_pts(t)                   # ohne Verbinder auf Stoßkanten
+                    k = (t.variante, tuple(pts))
+                    if k not in koerper:
                         p, (_, hx, hy) = t.params, t.variante
-                        u, dk, pts, _ = bauteil(p, hx, hy)
-                        koerper[t.variante] = (u, dk, skadis.verbinder(pts, p["platte"]), skadis.abdeckung(pts, p["platte"]))
-                    u, dk, v, a = koerper[t.variante]
+                        u, dk, _, _ = bauteil(p, hx, hy)
+                        koerper[k] = (u, dk, skadis.verbinder(pts, p["platte"]) if pts else None,
+                                      skadis.abdeckung(pts, p["platte"]) if pts else None)
+                    u, dk, v, a = koerper[k]
                     loc = cq.Location(cq.Vector(t.x, t.y, 0))
-                    asm.add(u, name=f"Teil_{i + 1}_Unterteil", loc=loc, color=cq.Color(0.3, 0.55, 0.85))
-                    asm.add(dk, name=f"Teil_{i + 1}_Deckel", loc=loc, color=cq.Color(0.92, 0.62, 0.25))
+                    fu = farben.f(farben.unterteil_key(t.params["art"]))
+                    asm.add(u, name=f"Teil_{i + 1}_Unterteil", loc=loc, color=cq.Color(*fu))
+                    asm.add(dk, name=f"Teil_{i + 1}_Deckel", loc=loc, color=cq.Color(*farben.f("deckel")))
                     if v is not None:
-                        asm.add(v, name=f"Teil_{i + 1}_Verbinder", loc=loc, color=cq.Color(0.25, 0.25, 0.28))
-                        asm.add(a, name=f"Teil_{i + 1}_Verriegelung", loc=loc, color=cq.Color(0.85, 0.85, 0.85))
+                        asm.add(v, name=f"Teil_{i + 1}_Verbinder", loc=loc, color=cq.Color(*farben.f("verbinder")))
+                        asm.add(a, name=f"Teil_{i + 1}_Verriegelung", loc=loc,
+                                color=cq.Color(*farben.f("abdeckung")))
                 if self.step_platte.isChecked():
                     fortschritt.setLabelText(T("Lochplatte wird erzeugt …"))
                     fortschritt.setValue(len(self.teile))
                     QtWidgets.QApplication.processEvents()
-                    asm.add(platte_cq(self.p_spalten.value(), self.p_zeilen.value(), self.dicke(), self.kappen),
-                            name="Lochplatte",
-                            color=cq.Color(0.93, 0.91, 0.86))
+                    for name, koerper_p in verbund_cq(self.platten, self.dicke(), self.befestigung.isChecked()):
+                        asm.add(koerper_p, name=name, color=cq.Color(*farben.f("platte")))
                 fortschritt.setLabelText(T("Speichere STEP …"))
                 fortschritt.setValue(len(self.teile) + 1)
                 QtWidgets.QApplication.processEvents()
@@ -1434,9 +1895,9 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             self.vr_steuerung.beenden()
         self.vr_steuerung = vr_steuerung.VRSteuerung(self)
         meta = dict(name="anordnung", titel=T("Skadis-Anordnung"), platte=self.zeige_platte.isChecked(),
-                    deckel_z=0.0, ausbau=0.0,
+                    deckel_z=0.0, ausbau=0.0, farben=farben.fuer_vr(),
                     sichtbar=dict(deckel=self.zeige_deckel.isChecked(), verbinder=self.zeige_verbinder.isChecked(),
-                                  abdeckung=self.zeige_verbinder.isChecked()))
+                                  abdeckung=self.zeige_abdeckung.isChecked()))
         pfad = os.path.join(tempfile.gettempdir(), "skadis_vr_anordnung.npz")
         np.savez_compressed(pfad, meta=np.array(json.dumps(meta)))
         self.vr = QtCore.QProcess(self)
@@ -1485,6 +1946,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self._vr_beenden()
         self.settings.setValue("spalten", self.p_spalten.value())
         self.settings.setValue("zeilen", self.p_zeilen.value())
+        self.settings.setValue("platten", json.dumps(self.platten))
         self.settings.setValue("befestigung", "true" if self.befestigung.isChecked() else "false")
         self.settings.setValue("letzte", json.dumps(self._daten()))
         self.knecht.fertig.disconnect(self._variante_fertig)
