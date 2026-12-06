@@ -66,6 +66,8 @@ Die zuletzt benutzten Werte werden beim Schließen gemerkt.
 
 ## Anordnung auf der Lochplatte
 
+![Anordnung auf der Lochplatte](docs/anordnung_de.png)
+
 Knopf **„Auf Skadis-Board anordnen …“** öffnet ein eigenes Fenster mit einer Lochplatte: IKEA 36 × 56,
 56 × 56 oder 76 × 56 cm oder eine eigene Größe in Spalten/Zeilen.
 

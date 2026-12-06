@@ -65,6 +65,8 @@ The last used values are remembered when closing.
 
 ## Arrangement on the pegboard
 
+![Arrangement on the pegboard](docs/anordnung_en.png)
+
 The button **"Arrange on Skadis board …"** opens a separate window with a pegboard: IKEA 36 × 56,
 56 × 56 or 76 × 56 cm or a custom size in columns/rows.
 
