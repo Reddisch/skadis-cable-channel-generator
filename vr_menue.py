@@ -349,6 +349,12 @@ class _Seiten:
                  (1, T("Deckel"), "ansicht:zeige_deckel", {"an": z.get("deckel_an", True), "groesse": 38}),
                  (1, T("Verbinder"), "ansicht:zeige_verbinder", {"an": z.get("verbinder_an", True), "groesse": 38}),
                  (1, T("Lochplatte"), "ansicht:platte", {"an": z.get("platte"), "groesse": 38})])
+        profile = z.get("farbprofile") or []
+        for start in range(0, len(profile), 3):
+            stueck = [(1, p["text"], f"farbe:{start + i}", {"an": p["an"], "groesse": 38})
+                      for i, p in enumerate(profile[start:start + 3])]
+            stueck += [(1, "", "-", {})] * (3 - len(stueck))            # gleiche Knopfbreite in jeder Reihe
+            L.reihe([(0.95, T("Farben:") if start == 0 else "", "-", {})] + stueck)
         L.reihe([(1, T("Wandbefestigung"), "app:kappen", {"an": z.get("kappen"),
                                                           "gesperrt": not z.get("kappen_moeglich")}),
                  (1, T("Originalgröße 1:1"), "ansicht:echt", {"an": z.get("echt")})])
@@ -371,6 +377,8 @@ if __name__ == "__main__":
                           lochlage="Lochlage: Standardlage", warnungen=["überlappt mit Teil 2"]),
              neu=neu_standard(), zeichnen=dict(breite=2, raster=1, anzahl=3, zusammenfassung="3 Teile: 1 Winkel, 2 Kanäle",
                                               bett="Gerade Stücke bis 15 Felder", uebernehmen=True),
+             farbprofile=[dict(name="Standard", text="Standard", an=True), dict(name="Bunt", text="Bunt", an=False),
+                          dict(name="Dunkel", text="Dunkel", an=False), dict(name="Werkstatt", text="Werkstatt", an=False)],
              zeichnen_an=True, platte=True, kappen_moeglich=True, massstab="1 : 1,00", meldung="")
     for s, _ in SEITEN:
         img, kn = zeichne(dict(z, seite=s), hover="app:drehen_uzs")

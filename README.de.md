@@ -183,7 +183,7 @@ wird, ändert sich auch am Bildschirm (und umgekehrt).
   - **Neu:** Art, Richtung, Breite, Länge bzw. Abgänge und Tiefe einstellen, „Auf die Platte setzen“.
   - **Zeichnen:** Kanal mit dem Laser direkt auf die Platte zeichnen (Malen/Radieren, Breite, Raster),
     Vorschau in den Farben des Zeichenfensters, „Auf die Lochplatte übernehmen“.
-  - **Ansicht:** Deckel abheben, Verbinder ausbauen; Deckel, Verbinder und Lochplatte getrennt ein-/ausblenden;
+  - **Ansicht:** Deckel abheben, Verbinder ausbauen; Deckel, Verbinder und Lochplatte getrennt ein-/ausblenden; Farbprofil wechseln;
     Wandbefestigung, Originalgröße, zurücksetzen, beenden.
 
 | Controller | Funktion |

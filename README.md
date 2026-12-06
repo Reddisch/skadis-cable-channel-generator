@@ -180,8 +180,8 @@ changes on the screen (and vice versa).
   - **New:** set type, direction, width, length or branches and depth, "Put on the board".
   - **Draw:** draw a channel with the laser directly on the board (paint/erase, width, grid), preview in
     the colours of the drawing window, "Put on the pegboard".
-  - **View:** lift lids, remove connectors; show/hide lids, connectors and pegboard separately; wall mount,
-    real size, reset, quit.
+  - **View:** lift lids, remove connectors; show/hide lids, connectors and pegboard separately; switch colour profile;
+    wall mount, real size, reset, quit.
 
 | Controller | Function |
 |---|---|

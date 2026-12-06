@@ -1360,6 +1360,11 @@ class VRAnordnung(VRApp):
             self.seite = teil[1]
         elif art == "app":
             self._senden({"cmd": "aktion", "name": teil[1]})
+        elif art == "farbe":                             # Nummer statt Name: Profilnamen dürfen ":" enthalten
+            profile = self.app_menue.get("farbprofile") or []
+            i = int(teil[1])
+            if 0 <= i < len(profile):
+                self._senden({"cmd": "farbprofil", "name": profile[i]["name"]})
         elif art == "neu":
             if teil[1] == "setzen":
                 self._senden({"cmd": "neu", "params": vr_menue.neu_params(self.neu)})

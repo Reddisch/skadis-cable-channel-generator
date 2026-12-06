@@ -567,6 +567,7 @@ EN = {
     "Platine + Bauraum": "Board + clearance",
     # Farbprofile (farben.py)
     "Farben": "Colours",
+    "Farben:": "Colours:",
     "Farbprofile": "Colour profiles",
     "Farbprofile bearbeiten …": "Edit colour profiles …",
     "Profil:": "Profile:",

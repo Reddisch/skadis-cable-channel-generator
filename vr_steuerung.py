@@ -177,7 +177,13 @@ class VRSteuerung(QtCore.QObject):
         return dict(auswahl=auswahl, schritt=int(a.schritt.currentData()), rueckgaengig=bool(self.verlauf),
                     rechnet=any(t.variante is None and not t.fehler for t in a.teile),
                     kappen=a.befestigung.isChecked(), kappen_moeglich=any((p["sp"], p["ze"]) in anordnung.BEFESTIGUNG for p in a.platten),
-                    zeichnen=self._zeichnen_info())
+                    zeichnen=self._zeichnen_info(), farbprofile=self._farbprofile())
+
+    @staticmethod
+    def _farbprofile():
+        import farben
+        aktiv = farben.aktiv_name()
+        return [dict(name=n, text=T(n) if n == farben.STANDARD_NAME else n, an=n == aktiv) for n in farben.namen()]
 
     def _zeichner(self):
         a = self.a
@@ -266,6 +272,10 @@ class VRSteuerung(QtCore.QObject):
             self._zeichnen(c)
         elif cmd == "zeichnen_aktion":
             self._zeichnen_aktion(c.get("name", ""))
+        elif cmd == "farbprofil":
+            import farben
+            if c.get("name") in farben.namen():
+                farben.setze_aktiv(c["name"])          # Anordnung, Editor und VR folgen über farben.melder
 
     def _aktion(self, name):
         a = self.a
