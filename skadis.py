@@ -31,6 +31,7 @@ beide bereits in Drucklage (Unterteil auf der Rückwand, Deckel auf der Oberseit
 import argparse
 import math
 import os
+import threading
 
 import cadquery as cq
 
@@ -38,6 +39,11 @@ import i18n
 
 tr = i18n.T     # Übersetzung (T ist in diesem Modul die Tiefe)
 _z = i18n.zahl  # Dezimalkomma
+
+
+# CadQuery/OpenCascade ist nicht threadsicher (u.a. der Selektor-Parser): jede Geometrie-Berechnung aus einem
+# Hintergrund-Thread (Vorschau, Anordnung) und jeder Export laufen unter dieser Sperre.
+CAD_LOCK = threading.RLock()
 
 
 class ParameterFehler(ValueError):
@@ -411,9 +417,37 @@ def y_phase_kanal(H):
     return round((pts[0][1] - ueberstand() - RASTER / 2) % RASTER, 6)
 
 
+def _pts_gerade(art, spalten, B, H, x_off, waende, versatz, richtung):
+    """Langloch-Mitten (= Verbinder) eines Kanals oder Gehäuses."""
+    hb, hl = (LOCH_B + LOCH_SPIEL) / 2, (LOCH_L + LOCH_SPIEL) / 2
+    mx = my = WAND + FREI_R            # Freiraum der Abdeckung ganz innerhalb der Wände
+    rand_offen = 3.0                   # Abstand Langloch-Ende zum offenen Kanalende
+    return langloch_positionen(
+        B, H,
+        mx - hb if "links" in waende else rand_offen,
+        B - mx + hb if "rechts" in waende else B - rand_offen,
+        my - hl if "unten" in waende else rand_offen,
+        H - my + hl if "oben" in waende else H - rand_offen,
+        spalten, x_off, versatz=versatz,
+        y_phase=y_phase_waagerecht() if art == "kanal" and richtung == "horizontal" else None,
+    )
+
+
+def verbinder_lagen(art, spalten, hoehe, richtung=None, versatz_x=0.0, versatz_y=0.0):
+    """Verbinder-Lagen und Außenmaße (B, H) eines Kanals oder Gehäuses – ohne CAD (schnell)."""
+    if richtung not in RICHTUNGEN[art]:
+        richtung = RICHTUNGEN[art][0]
+    B, x_off = aussenbreite(art, spalten, richtung)
+    H = hoehe_aussen(art, hoehe, richtung)
+    return _pts_gerade(art, spalten, B, H, x_off, waende_von(art, richtung), loch_versatz(versatz_x, versatz_y),
+                       richtung), (B, H)
+
+
 def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung=False, platte=PLATTE,
-            abgang_v=0.0, abgang_h=0.0, versatz_x=0.0, versatz_y=0.0, angeschnitten=False):
+            abgang_v=0.0, abgang_h=0.0, versatz_x=0.0, versatz_y=0.0, angeschnitten=False, platine=None):
     """Unterteil, Deckel, Langloch-Positionen und Außenmaße (B, H, T).
+    platine: nur Gehäuse – dict wie PLATINE_STANDARD (Abstandsbolzen für eine Platine auf der Rückwand).
+    dx/dy = Lage der Platinenmitte relativ zur Gehäusemitte.
     angeschnitten: zusätzlich unvollständige Langlöcher an offenen Enden/Ausgängen (ohne Verbinder; zwei
     aneinandergesetzte Teile ergänzen sich zu einem ganzen Langloch). Die Liste der Verbinder bleibt gleich.
     abgang_v / abgang_h: Länge der senkrechten / waagerechten Abgänge (nur Winkel, T-Stück, Kreuzung).
@@ -502,18 +536,9 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
     # Lochmitte so weit von der Außenkante, dass der runde Freiraum für die Abdeckung ganz innerhalb
     # der Wände liegt (keine Ausfräsung in der Wand). In X ist das Teil dafür verbreitert (zugabe_x).
     hb, hl = (LOCH_B + LOCH_SPIEL) / 2, (LOCH_L + LOCH_SPIEL) / 2
-    mx = WAND + FREI_R                 # Mindestabstand Lochmitte - Außenkante (X)
-    my = WAND + FREI_R                 # dito (Y)
+    mx = my = WAND + FREI_R            # Mindestabstand Lochmitte - Außenkante
     rand_offen = 3.0                   # Abstand Langloch-Ende zum offenen Kanalende
-    pts = langloch_positionen(
-        B, H,
-        mx - hb if "links" in waende else rand_offen,
-        B - mx + hb if "rechts" in waende else B - rand_offen,
-        my - hl if "unten" in waende else rand_offen,
-        H - my + hl if "oben" in waende else H - rand_offen,
-        spalten, x_off, versatz=versatz,
-        y_phase=y_phase_waagerecht() if art == "kanal" and richtung == "horizontal" else None,
-    )
+    pts = _pts_gerade(art, spalten, B, H, x_off, waende, versatz, richtung)
     if not pts and verschoben:
         raise ParameterFehler(tr("In dieser Lage auf der Platte ist kein Verbinder möglich – Verschiebung ändern "
                                  "oder Höhe bzw. Spalten vergrößern."))
@@ -536,7 +561,15 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
                    ((py <= H - my + eps) if "oben" in waende else py - hl < H - 1.0)
             return ok_x and ok_y
         zusatz = angeschnittene_loecher(pts, (0.0, 0.0, B, H), passt_offen)
+    platine = platine_normal(platine) if art == "gehaeuse" else None
+    if platine:
+        # Verbinder, die einem Abstandsbolzen im Weg sind, entfallen (kein Langloch, keine Mulde)
+        pts = platine_pruefen(platine, B, H, T, boden, klemm, pts)
+        zusatz = [p for p in zusatz if p not in platine_entfallen(platine, B, H, zusatz)]
     unterteil = loecher_schneiden(unterteil, pts + zusatz, boden, klemm)
+    if platine:
+        bolzen, bohrung = platine_bolzen(platine, B, H, boden)
+        unterteil = unterteil.union(bolzen).cut(bohrung)
 
     # ---------------- Deckel ----------------
     deckel = (
@@ -561,6 +594,215 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
         deckel = lueftungsschlitze(deckel, B / 2, H / 2, innen_b, innen_h, T)
 
     return unterteil, deckel, pts, (B, H, T)
+
+
+# --------------------------------------------------------------------------------------
+# Platine im Gehäuse: Abstandsbolzen auf der Rückwand
+# --------------------------------------------------------------------------------------
+# Vorlagen: Name, Platinenbreite, -höhe, Löcher (x, y ab Ecke links unten), passende Befestigung
+PLATINEN = {
+    "rpi": ("Raspberry Pi 3 / 4 / 5", 85.0, 56.0, [(3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)],
+            "m25_einsatz"),
+    "rpi_zero": ("Raspberry Pi Zero", 65.0, 30.0, [(3.5, 3.5), (61.5, 3.5), (3.5, 26.5), (61.5, 26.5)],
+                 "m25_einsatz"),
+    "uno": ("Arduino Uno", 68.58, 53.34, [(13.97, 2.54), (15.24, 50.8), (66.04, 7.62), (66.04, 35.56)],
+            "m3_einsatz"),
+    "mega": ("Arduino Mega 2560", 101.6, 53.34, [(13.97, 2.54), (15.24, 50.8), (66.04, 7.62), (66.04, 35.56),
+                                                  (90.17, 50.8), (96.52, 2.54)], "m3_einsatz"),
+    "eigen": ("Eigene (Rechteck)", None, None, None, "m3_einsatz"),
+}
+# Lochrasterplatinen (doppelseitige Standardgrößen): Befestigungslöcher Ø 2 mm, Mitte 2 mm vom Rand
+LOCHRASTER = [(80, 20), (70, 30), (60, 40), (70, 50), (80, 60), (90, 70), (120, 80), (150, 90)]
+_eigen = PLATINEN.pop("eigen")
+for _b, _h in LOCHRASTER:
+    PLATINEN[f"lr{_b}x{_h}"] = (f"Lochraster {_b} × {_h} mm", float(_b), float(_h),
+                                [(2.0, 2.0), (_b - 2.0, 2.0), (2.0, _h - 2.0), (_b - 2.0, _h - 2.0)], "m2_einsatz")
+PLATINEN["eigen"] = _eigen
+# Befestigung: Name, Bohrung im Bolzen, Bohrtiefe, Bolzendurchmesser
+BEFESTIGUNGEN = {
+    "m3_einsatz": ("M3 Gewindeeinsatz (einschmelzen)", 4.0, 5.7, 7.0),
+    "m25_einsatz": ("M2,5 Gewindeeinsatz (einschmelzen)", 3.6, 5.7, 6.4),
+    "m2_einsatz": ("M2 Gewindeeinsatz (einschmelzen)", 3.2, 4.0, 5.6),
+    "m3_schraube": ("M3 Schraube, selbstschneidend", 2.5, 8.0, 6.0),
+    "m25_schraube": ("M2,5 Schraube, selbstschneidend", 2.1, 8.0, 5.5),
+    "m2_schraube": ("M2 Schraube, selbstschneidend", 1.6, 6.0, 5.0),
+}
+PLATINE_DICKE = 1.6      # Leiterplatte
+BOLZEN_FUSS = 1.2        # 45°-Verstärkung am Bolzenfuß (radial und hoch)
+BOLZEN_RESTBODEN = 0.6   # so viel Rückwand bleibt unter der Bohrung stehen
+PLATINE_STANDARD = dict(vorlage="rpi", b=60.0, h=40.0, lx=50.0, ly=30.0, dx=0.0, dy=0.0, drehung=0,
+                        bolzen=5.0, befestigung="m25_einsatz", bauteile=15.0)
+
+
+def platine_geometrie(pl):
+    """(Breite, Höhe, Löcher relativ zur Platinenmitte) nach der Drehung (gegen den Uhrzeigersinn)."""
+    v = PLATINEN.get(pl.get("vorlage"), PLATINEN["eigen"])
+    if v[1] is None:
+        b, h, lx, ly = (float(pl[k]) for k in ("b", "h", "lx", "ly"))
+        if lx <= 0 or ly <= 0 or lx > b or ly > h:
+            raise ParameterFehler(tr("Platine: Lochabstand muss kleiner als die Platine sein."))
+        loecher = [((b - lx) / 2 + i * lx, (h - ly) / 2 + j * ly) for i in (0, 1) for j in (0, 1)]
+    else:
+        b, h, loecher = v[1], v[2], v[3]
+    rel = [(x - b / 2, y - h / 2) for x, y in loecher]
+    d = int(pl.get("drehung", 0)) % 360
+    for _ in range(d // 90):
+        b, h = h, b
+        rel = [(-y, x) for x, y in rel]
+    return b, h, rel
+
+
+MIN_VERBINDER = 2       # so viele Verbinder müssen neben den Abstandsbolzen mindestens bleiben
+
+
+def _entfallen(pts, cx, cy, rel, d_bolzen):
+    """Verbinder, deren Mulde einem Abstandsbolzen im Weg ist."""
+    grenze = FREI_R + d_bolzen / 2 + BOLZEN_FUSS + 0.3
+    return [p for p in pts if any(math.hypot(cx + x - p[0], cy + y - p[1]) < grenze for x, y in rel)]
+
+
+def platine_entfallen(pl, B, H, pts):
+    """Verbinder (Langlöcher), die wegen der Abstandsbolzen entfallen."""
+    pl = platine_normal(pl)
+    _, _, rel = platine_geometrie(pl)
+    return _entfallen(pts, B / 2 + pl["dx"], H / 2 + pl["dy"], rel, BEFESTIGUNGEN[pl["befestigung"]][3])
+
+
+def _platine_lage_ok(pl, B, H, T, boden, klemm, pts, dx, dy, befestigung, geo):
+    """Probleme, die von der Lage der Platine abhängen (leer = passt). pts: verbleibende Verbinder."""
+    b, h, rel = geo
+    _, _, _, d_bolzen = befestigung
+    cx, cy = B / 2 + dx, H / 2 + dy
+    oben = boden + pl["bolzen"] + PLATINE_DICKE + pl["bauteile"]
+    # oberhalb der Rastzungen/-wulste braucht die Platine mehr Abstand zur Wand
+    rand = 0.5 if oben < T - D_ZUNGE - 3.0 else WULST + SPIEL + ZUNGE + ZUNGE_FASE + 0.5
+    probleme = []
+    r_fuss = d_bolzen / 2 + BOLZEN_FUSS
+    rechteck = (cx - b / 2, cy - h / 2, cx + b / 2, cy + h / 2)
+    x0, y0, x1, y1 = WAND + rand, WAND + rand, B - WAND - rand, H - WAND - rand
+    if rechteck[0] < x0 - 1e-6 or rechteck[1] < y0 - 1e-6 or rechteck[2] > x1 + 1e-6 or rechteck[3] > y1 + 1e-6 or \
+            any(cx + x - r_fuss < WAND - 1e-6 or cx + x + r_fuss > B - WAND + 1e-6 or
+                cy + y - r_fuss < WAND - 1e-6 or cy + y + r_fuss > H - WAND + 1e-6 for x, y in rel):
+        probleme.append("rand")
+    if boden + pl["bolzen"] < klemm + ABD_H + 0.5:          # Platine läge auf einer Verriegelung
+        r = ABD_D / 2 + 0.5
+        for px, py in pts:
+            nx = min(max(px, rechteck[0]), rechteck[2])
+            ny = min(max(py, rechteck[1]), rechteck[3])
+            if math.hypot(px - nx, py - ny) < r:
+                probleme.append("verriegelung")
+                break
+    return probleme
+
+
+def platine_ausweichen(pl, B, H, T, boden, klemm, pts, schritt=1.0):
+    """Lage (dx, dy) der Platine, an der sie passt und die wenigsten Verbinder entfallen (bei Gleichstand die
+    nächstgelegene) – oder None."""
+    geo = platine_geometrie(pl)
+    bef = BEFESTIGUNGEN[pl["befestigung"]]
+    mx, my = (B - 2 * WAND) / 2, (H - 2 * WAND) / 2
+    kand = []
+    nx, ny = int(mx // schritt), int(my // schritt)
+    for i in range(-nx, nx + 1):
+        for j in range(-ny, ny + 1):
+            dx, dy = i * schritt, j * schritt
+            kand.append(((dx - pl["dx"]) ** 2 + (dy - pl["dy"]) ** 2, dx, dy))
+    kand.sort()
+    best = None
+    for _, dx, dy in kand:
+        weg = _entfallen(pts, B / 2 + dx, H / 2 + dy, geo[2], bef[3])
+        if best is not None and len(weg) >= best[0]:
+            continue
+        rest = [p for p in pts if p not in weg]
+        if len(rest) < min(MIN_VERBINDER, len(pts)):
+            continue
+        if not _platine_lage_ok(pl, B, H, T, boden, klemm, rest, dx, dy, bef, geo):
+            best = (len(weg), dx, dy)
+            if not weg:
+                break
+    return None if best is None else best[1:]
+
+
+def platine_pruefen(pl, B, H, T, boden, klemm, pts):
+    """Wirft ParameterFehler mit Erklärung und – wenn möglich – einem Vorschlag für eine freie Lage.
+    Gibt die verbleibenden Verbinder zurück (die den Bolzen im Weg sind, entfallen)."""
+    if pl["befestigung"] not in BEFESTIGUNGEN:
+        raise ParameterFehler(tr("Unbekannte Befestigung '{b}'.").format(b=pl["befestigung"]))
+    bef = BEFESTIGUNGEN[pl["befestigung"]]
+    geo = platine_geometrie(pl)
+    meldungen = []
+    if pl["bolzen"] + boden - BOLZEN_RESTBODEN < bef[2] - 1e-6:
+        meldungen.append(tr("Abstandsbolzen zu niedrig für die Befestigung: mindestens {h} mm.").format(
+            h=_z(f"{bef[2] + BOLZEN_RESTBODEN - boden:.1f}")))
+    oben = boden + pl["bolzen"] + PLATINE_DICKE + pl["bauteile"]
+    if oben > T - 0.5:
+        meldungen.append(tr("Platine mit Bauteilen zu hoch: {o} mm über der Rückseite, unter dem Deckel ist nur bis "
+                            "{t} mm Platz – Tiefe erhöhen oder Bolzen kürzer.").format(
+            o=_z(f"{oben:.1f}"), t=_z(f"{T - 0.5:.1f}")))
+    weg = _entfallen(pts, B / 2 + pl["dx"], H / 2 + pl["dy"], geo[2], bef[3])
+    rest = [p for p in pts if p not in weg]
+    lage = _platine_lage_ok(pl, B, H, T, boden, klemm, rest, pl["dx"], pl["dy"], bef, geo)
+    if len(rest) < min(MIN_VERBINDER, len(pts)):
+        lage.append("verbinder")
+    texte = {"rand": tr("Platine passt an dieser Stelle nicht ins Gehäuse (Wände, Rastzungen des Deckels)."),
+             "verbinder": tr("Die Abstandsbolzen lassen weniger als {n} Verbinder übrig.").format(n=MIN_VERBINDER),
+             "verriegelung": tr("Platine läge auf der Verriegelung eines Verbinders – Bolzen mindestens {h} mm hoch.")
+             .format(h=_z(f"{klemm + ABD_H + 0.5 - boden:.1f}"))}
+    meldungen += [texte[p] for p in lage]
+    if lage:
+        frei = platine_ausweichen(pl, B, H, T, boden, klemm, pts)
+        if frei is not None:
+            meldungen.append(tr("Freie Lage z. B. bei X = {x} mm, Y = {y} mm (Knopf „Freie Lage suchen“).").format(
+                x=_z(f"{frei[0]:g}"), y=_z(f"{frei[1]:g}")))
+        else:
+            meldungen.append(tr("Keine freie Lage gefunden – Gehäuse größer machen, Platine drehen oder Bolzen "
+                                "höher."))
+    if meldungen:
+        raise ParameterFehler(tr("Platine: ") + " ".join(meldungen))
+    return rest
+
+
+def platine_bolzen(pl, B, H, boden):
+    """Abstandsbolzen (mit Fuß-Fase und Bohrung) als Körper zum Vereinigen mit dem Unterteil."""
+    _, loch, tiefe, d = BEFESTIGUNGEN[pl["befestigung"]]
+    _, _, rel = platine_geometrie(pl)
+    cx, cy = B / 2 + pl["dx"], H / 2 + pl["dy"]
+    hb = pl["bolzen"]
+    koerper = None
+    for x, y in rel:
+        p = cq.Vector(cx + x, cy + y, boden - 0.01)
+        k = cq.Workplane("XY").add(cq.Solid.makeCylinder(d / 2, hb + 0.01, p))
+        k = k.union(cq.Workplane("XY").add(cq.Solid.makeCone(d / 2 + BOLZEN_FUSS, d / 2, BOLZEN_FUSS, p)))
+        koerper = k if koerper is None else koerper.union(k)
+    bohr_tiefe = min(tiefe + 0.5, hb + boden - BOLZEN_RESTBODEN)
+    bohrung = (cq.Workplane("XY").workplane(offset=boden + hb - bohr_tiefe)
+               .pushPoints([(cx + x, cy + y) for x, y in rel]).circle(loch / 2).extrude(bohr_tiefe + 1))
+    return koerper, bohrung
+
+
+def platine_koerper(pl, B, H, boden):
+    """Nur zur Anzeige: Leiterplatte mit Löchern und (falls > 0) der Raum für die Bauteile."""
+    b, h, rel = platine_geometrie(pl)
+    cx, cy = B / 2 + pl["dx"], H / 2 + pl["dy"]
+    z = boden + pl["bolzen"]
+    lp = (cq.Workplane("XY").box(b, h, PLATINE_DICKE, centered=(True, True, False)).translate((cx, cy, z))
+          .faces(">Z").workplane().pushPoints([(cx + x, cy + y) for x, y in rel]).hole(3.2))
+    raum = None
+    if pl["bauteile"] > 0:
+        raum = cq.Workplane("XY").box(b, h, pl["bauteile"], centered=(True, True, False)).translate(
+            (cx, cy, z + PLATINE_DICKE))
+    return lp, raum
+
+
+def platine_normal(pl):
+    """Vollständige Platinen-Parameter (fehlende Werte aus PLATINE_STANDARD), Zahlen als float."""
+    if not pl:
+        return None
+    p = {**PLATINE_STANDARD, **pl}
+    for k in ("b", "h", "lx", "ly", "dx", "dy", "bolzen", "bauteile"):
+        p[k] = float(p[k])
+    p["drehung"] = int(p["drehung"]) % 360
+    return p
 
 
 def lueftungsschlitze(deckel, cx, cy, innen_b, innen_h, T):
@@ -1012,14 +1254,24 @@ def export(unterteil, deckel, name, ordner, dims):
 
 
 def auto_name(art, spalten, hoehe, tiefe, richtung=None, abgang_v=0.0, abgang_h=0.0, versatz_x=0.0, versatz_y=0.0,
-              angeschnitten=False):
+              angeschnitten=False, platine=None):
     n = f"{art}_{spalten}sp_{hoehe:g}h_{tiefe:g}t"
     if art in ABZWEIGE:
         n += f"_L{abgang_v:g}x{abgang_h:g}"
     n += f"_{richtung}" if richtung else ""
     if loch_versatz(versatz_x, versatz_y) != (0.0, 0.0):
         n += f"_versatz{versatz_x:+g}x{versatz_y:+g}"
-    return n + ("_endloecher" if angeschnitten else "")
+    n += "_endloecher" if angeschnitten else ""
+    pl = platine_normal(platine) if art == "gehaeuse" else None
+    if pl:
+        v = pl["vorlage"] if pl["vorlage"] in PLATINEN and pl["vorlage"] != "eigen" else \
+            f"{pl['b']:g}x{pl['h']:g}"
+        n += f"_platine-{v}"
+        if pl["drehung"]:
+            n += f"-r{pl['drehung']}"
+        if pl["dx"] or pl["dy"]:
+            n += f"{pl['dx']:+g}{pl['dy']:+g}"
+    return n
 
 
 def main():
@@ -1050,12 +1302,38 @@ def main():
                     help="Teil auf der Lochplatte nach oben (+) / unten (-) verschieben, mm (10 = halbe, 20 = ganze Zeile)")
     ap.add_argument("--angeschnitten", action="store_true",
                     help="zusätzlich unvollständige Langlöcher an offenen Enden/Ausgängen (ohne Verbinder)")
+    ap.add_argument("--platine", default=None,
+                    help="Gehäuse: Abstandsbolzen für eine Platine – Vorlage (" + ", ".join(k for k in PLATINEN if k != "eigen")
+                         + ") oder eigene als BxH:LXxLY (Platine x Lochabstand, mm), z.B. 60x40:50x30")
+    ap.add_argument("--platine-lage", default="0,0", help="Platinenmitte relativ zur Gehäusemitte: DX,DY in mm")
+    ap.add_argument("--platine-drehung", type=int, default=0, choices=[0, 90, 180, 270])
+    ap.add_argument("--bolzen-hoehe", type=float, default=PLATINE_STANDARD["bolzen"],
+                    help="Höhe der Abstandsbolzen über der Rückwand, mm")
+    ap.add_argument("--befestigung", default=None, choices=list(BEFESTIGUNGEN),
+                    help="Bohrung der Bolzen (Standard: passend zur Vorlage)")
+    ap.add_argument("--bauteilhoehe", type=float, default=PLATINE_STANDARD["bauteile"],
+                    help="Höhe der Bauteile über der Platine (Prüfung gegen den Deckel), mm")
     ap.add_argument("--name", default=None, help="Dateiname (Standard automatisch)")
     ap.add_argument("--ordner", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "ausgabe"))
     a = ap.parse_args()
     i18n.set_language("auto")
 
     tiefe = a.tiefe if a.tiefe is not None else (40.0 if a.art == "gehaeuse" else 25.0)
+    platine = None
+    if a.platine:
+        try:
+            dx, dy = (float(v) for v in a.platine_lage.split(","))
+            if a.platine in PLATINEN:
+                platine = dict(vorlage=a.platine)
+            else:
+                groesse, abstand = a.platine.lower().split(":")
+                b, h = (float(v) for v in groesse.split("x"))
+                lx, ly = (float(v) for v in abstand.split("x"))
+                platine = dict(vorlage="eigen", b=b, h=h, lx=lx, ly=ly)
+        except ValueError:
+            raise SystemExit("Fehler: --platine VORLAGE oder BxH:LXxLY, --platine-lage DX,DY")
+        platine.update(dx=dx, dy=dy, drehung=a.platine_drehung, bolzen=a.bolzen_hoehe, bauteile=a.bauteilhoehe,
+                       befestigung=a.befestigung or PLATINEN[platine["vorlage"]][4])
     if a.art in ("gehaeuse", "kreuz"):
         a.richtung = None
     elif a.richtung is None:
@@ -1063,10 +1341,10 @@ def main():
     elif a.richtung not in RICHTUNGEN[a.art]:
         raise SystemExit(f"Fehler: --richtung für {a.art}: {', '.join(RICHTUNGEN[a.art])}")
     name = a.name or auto_name(a.art, a.spalten, a.hoehe, tiefe, a.richtung, a.abgang_v, a.abgang_h, a.versatz_x, a.versatz_y,
-                               a.angeschnitten)
+                               a.angeschnitten, platine)
     try:
         u, d, pts, dims = bauteil(a.art, a.spalten, a.hoehe, tiefe, a.boden, a.richtung, a.kabel, a.lueftung, a.platte,
-                                  a.abgang_v, a.abgang_h, a.versatz_x, a.versatz_y, a.angeschnitten)
+                                  a.abgang_v, a.abgang_h, a.versatz_x, a.versatz_y, a.angeschnitten, platine)
     except ParameterFehler as e:
         raise SystemExit(f"Fehler: {e}")
     p1, p2 = export(u, d, name, a.ordner, dims)

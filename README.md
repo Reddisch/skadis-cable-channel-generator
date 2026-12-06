@@ -18,10 +18,12 @@ for the IKEA SKÅDIS pegboard. Output is **STEP** (base and lid, already in prin
 ![Interface](docs/gui_en.png)
 
 - Vertical or horizontal channels, enclosures with cable openings and ventilation slots
+- Enclosures optionally with standoffs for a PCB (Raspberry Pi, Arduino or custom hole pattern)
 - Elbow, T-piece and cross with adjustable branch width and length
 - Dimensions either on the Skadis grid (rows / columns of 20 mm) or in mm
 - Lid with flexible snap tongues (chamfer at the root against breaking)
 - Mounting with a twist connector and lock, both also exportable as STEP
+- Arrange parts on a Skadis pegboard (selectable size), with parts list and STEP export
 - Interface in English and German (menu "Language / Sprache")
 
 Not affiliated with IKEA. SKÅDIS is a trademark of Inter IKEA Systems B.V.
@@ -46,6 +48,44 @@ The last used values are remembered when closing.
   them out.
 - **Export:** `*_unterteil.step` (base) and `*_deckel.step` (lid), optionally an assembly in mounted
   position and one connector + one lock.
+
+- **Position on board:** move the part by whole or half columns/rows – the slots move along in the part.
+  A whole column gives the same part as a whole row (neighbouring columns are offset by one row).
+- **Partial slots at open ends:** additional incomplete slots at outlets that combine with the neighbouring
+  part into a whole slot (no connector).
+- **Standoffs for a PCB** (enclosures only): standoffs on the back wall for a PCB – templates Raspberry Pi
+  3/4/5, Raspberry Pi Zero, Arduino Uno, Arduino Mega 2560, perfboards in the standard sizes 80 × 20 to
+  150 × 90 mm (holes Ø 2 mm, 2 mm from the edge) or a custom rectangle (board size and hole
+  spacing). Rotation, position (centre relative to the enclosure centre), standoff height, fastening
+  (M3/M2.5/M2 heat-set insert or pilot hole for self-tapping screws) and component height can be set.
+  Connectors in the way of a standoff are left out (no slot there); at least two must remain. **Find free
+  position** moves the PCB to where it fits and the fewest connectors are left out. The generator checks
+  that PCB and components fit beside the walls and under the lid, and that the PCB sits high enough above
+  the connector locks.
+
+## Arrangement on the pegboard
+
+The button **"Arrange on Skadis board …"** opens a separate window with a pegboard: IKEA 36 × 56,
+56 × 56 or 76 × 56 cm or a custom size in columns/rows.
+
+- **Add current part** takes the part set up in the main window and places it on a free spot.
+- **Click and drag a part** (otherwise left drag rotates the view), **arrow keys** move it, **Del** removes,
+  **Ctrl+D** duplicates. Parts snap to whole or half columns/rows.
+- **↻/↺ Rotate 90°** (key **R** / **Shift+R**): the part is regenerated as a rotated variant, because the
+  board's slots are always vertical – a vertical channel becomes horizontal, the outlets of angle and T-pieces
+  turn with it. Width in columns and length swap; lengths that are not a multiple of 20 mm are rounded to
+  whole columns.
+- At every position the part **automatically gets the matching slot position** so that its slots hit holes
+  in the board. The parts list gives these variants their own file names (`…_versatz…`).
+- Marked red: overlap with another part, sticking out over the board, connector without a board hole.
+- **Save/load** as `.json`. The last arrangement is remembered when closing.
+- **Parts list** (also as CSV), **all parts as STEP** (each variant once, plus connector and lock) and
+  **arrangement as STEP** (one assembly in mounted position, optionally with the pegboard).
+- **VR view** of the whole arrangement.
+
+Each part is calculated once in the background and cached as a triangle mesh
+(`%LOCALAPPDATA%\SkadisGenerator\netzcache`). Moving parts afterwards costs no computing time, and saved
+arrangements open immediately.
 
 ## VR view
 
@@ -94,6 +134,9 @@ Parameter names and values are German (`kanal` = channel, `gehaeuse` = enclosure
 | `--lueftung` | Ventilation slots in the lid |
 | `--angeschnitten` | also partial slots at open ends/outlets (no connector) – two parts placed next to each other complete them to a whole slot |
 | `--versatz-x`, `--versatz-y` | Move the part on the pegboard, mm (+ = right/up; 10 = half, 20 = whole column or row) – the slots in the part move along. A whole column gives the same as a whole row, because neighbouring columns in the Skadis grid are offset by one row |
+| `--platine` | Enclosure: standoffs for a PCB – template `rpi`, `rpi_zero`, `uno`, `mega`, perfboard `lr70x50` (also `lr80x20`, `lr70x30`, `lr60x40`, `lr80x60`, `lr90x70`, `lr120x80`, `lr150x90`) or custom hole pattern `WxH:LXxLY` (board × hole spacing in mm, e.g. `60x40:50x30`) |
+| `--platine-lage`, `--platine-drehung` | PCB centre relative to the enclosure centre `DX,DY` in mm; rotation 0/90/180/270° counter-clockwise |
+| `--bolzen-hoehe`, `--befestigung`, `--bauteilhoehe` | Standoff height above the back wall (default 5 mm); `m3_einsatz`, `m25_einsatz`, `m2_einsatz`, `m3_schraube`, `m25_schraube`, `m2_schraube` (default matches the template); component height above the PCB (checked against the lid) |
 | `--name`, `--ordner` | File name / output folder (default `ausgabe/`) |
 
 ## Elbow, T-piece and cross
@@ -145,6 +188,7 @@ Fine dimensions (snap bead, tongue thickness, clearance, slot tolerance) are at 
 |---|---|
 | `skadis.py` | Geometry (CadQuery) and command line |
 | `skadis_gui.py` | Interface (PySide6 + VTK) |
+| `anordnung.py` | Arrangement on the pegboard (separate window) |
 | `vr_ansicht.py` | VR view (OpenXR via pyopenxr), separate process |
 | `i18n.py` | Translations German / English |
 

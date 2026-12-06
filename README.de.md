@@ -18,10 +18,12 @@ für die IKEA-SKÅDIS-Lochplatte. Ausgabe als **STEP** (Unterteil und Deckel, sc
 ![Oberfläche](docs/gui_de.png)
 
 - Kanäle senkrecht oder waagerecht, Gehäuse mit Kabelöffnungen und Lüftungsschlitzen
+- Gehäuse wahlweise mit Abstandsbolzen für eine Platine (Raspberry Pi, Arduino oder eigenes Lochbild)
 - Winkel, T-Stück und Kreuzung mit einstellbarer Breite und Länge der Abgänge
 - Maße wahlweise im Skadis-Raster (Zeilen / Spalten à 20 mm) oder in mm
 - Deckel mit federnden Rastzungen (Fase an der Wurzel gegen Bruch)
 - Befestigung mit Drehverbinder und Verriegelung, beide ebenfalls als STEP exportierbar
+- Teile auf einer Skadis-Lochplatte anordnen (Größe wählbar), mit Stückliste und STEP-Export
 - Oberfläche auf Deutsch und Englisch (Menü „Sprache / Language“)
 
 Nicht mit IKEA verbunden. SKÅDIS ist eine Marke von Inter IKEA Systems B.V.
@@ -46,6 +48,46 @@ Die zuletzt benutzten Werte werden beim Schließen gemerkt.
   und zieht sie danach heraus.
 - **Export:** `*_unterteil.step` und `*_deckel.step`, wahlweise zusätzlich eine Baugruppe in Einbaulage
   und je ein Verbinder + eine Verriegelung.
+
+- **Lage auf der Platte:** Teil um ganze oder halbe Spalten/Zeilen verschieben – die Langlöcher wandern
+  im Teil mit. Eine ganze Spalte ergibt dasselbe Teil wie eine ganze Zeile (Nachbarspalten sind um eine
+  Zeile versetzt).
+- **Angeschnittene Langlöcher an offenen Enden:** zusätzlich unvollständige Langlöcher an Ausgängen, die
+  sich mit dem Nachbarteil zu einem ganzen Langloch ergänzen (ohne Verbinder).
+- **Abstandsbolzen für Platine** (nur Gehäuse): Bolzen auf der Rückwand für eine Platine – Vorlagen
+  Raspberry Pi 3/4/5, Raspberry Pi Zero, Arduino Uno, Arduino Mega 2560, Lochrasterplatinen in den
+  Standardgrößen 80 × 20 bis 150 × 90 mm (Löcher Ø 2 mm, 2 mm vom Rand) oder ein eigenes Rechteck
+  (Platinengröße und Lochabstand). Einstellbar sind Drehung, Lage (Mitte relativ zur Gehäusemitte),
+  Bolzenhöhe, Befestigung (M3/M2,5/M2 Gewindeeinsatz zum Einschmelzen oder Kernloch für selbstschneidende
+  Schrauben) und die Höhe der Bauteile. Verbinder, die einem Bolzen im Weg sind, entfallen (dort kein
+  Langloch); mindestens zwei müssen bleiben. **Freie Lage suchen** setzt die Platine dorthin, wo sie passt
+  und die wenigsten Verbinder entfallen. Geprüft wird, ob Platine und Bauteile neben die Wände und unter den
+  Deckel passen und ob die Platine hoch genug über den Verriegelungen liegt.
+
+## Anordnung auf der Lochplatte
+
+Knopf **„Auf Skadis-Board anordnen …“** öffnet ein eigenes Fenster mit einer Lochplatte: IKEA 36 × 56,
+56 × 56 oder 76 × 56 cm oder eine eigene Größe in Spalten/Zeilen.
+
+- **Aktuelles Teil hinzufügen** übernimmt das im Hauptfenster eingestellte Teil und setzt es auf einen
+  freien Platz.
+- **Teil anklicken und ziehen** (sonst dreht linkes Ziehen die Ansicht), **Pfeiltasten** verschieben,
+  **Entf** entfernt, **Strg+D** dupliziert. Eingerastet wird in ganzen oder halben Spalten/Zeilen.
+- **↻/↺ 90° drehen** (Taste **R** / **Umschalt+R**): Das Teil wird als gedrehte Variante neu erzeugt, weil die
+  Langlöcher der Platte immer senkrecht stehen – ein senkrechter Kanal wird waagerecht, Abgänge von Winkel und
+  T-Stück drehen mit. Breite in Spalten und Länge tauschen; Längen, die kein Vielfaches von 20 mm sind, werden
+  auf ganze Spalten gerundet.
+- An jeder Stelle bekommt das Teil **automatisch die passende Lochlage**, damit seine Langlöcher auf Löcher
+  der Platte treffen. Die Stückliste nennt dafür eigene Dateinamen (`…_versatz…`).
+- Rot markiert: Überlappung mit einem anderen Teil, Überstand über die Platte, Verbinder ohne Plattenloch.
+- **Speichern/Laden** als `.json`. Die letzte Anordnung wird beim Schließen gemerkt.
+- **Stückliste** (auch als CSV), **alle Teile als STEP** (jede Variante einmal, dazu Verbinder und
+  Verriegelung) und **Anordnung als STEP** (eine Baugruppe in Einbaulage, wahlweise mit Lochplatte).
+- **VR-Ansicht** der ganzen Anordnung.
+
+Jedes Teil wird einmal im Hintergrund berechnet und als Dreiecksnetz zwischengespeichert
+(`%LOCALAPPDATA%\SkadisGenerator\netzcache`). Verschieben kostet danach keine Rechenzeit, und gespeicherte
+Anordnungen öffnen sich sofort.
 
 ## VR-Ansicht
 
@@ -91,6 +133,9 @@ links, Spiegelfenster schließen oder den Knopf noch einmal drücken.
 | `--lueftung` | Lüftungsschlitze im Deckel |
 | `--angeschnitten` | zusätzlich unvollständige Langlöcher an offenen Enden/Ausgängen (ohne Verbinder) – zwei aneinandergesetzte Teile ergänzen sich dort zu einem ganzen Langloch |
 | `--versatz-x`, `--versatz-y` | Teil auf der Lochplatte verschieben, mm (+ = rechts/oben; 10 = halbe, 20 = ganze Spalte bzw. Zeile) – die Langlöcher wandern im Teil mit. Eine ganze Spalte ergibt dasselbe wie eine ganze Zeile, da Nachbarspalten im Skadis-Raster um eine Zeile versetzt sind |
+| `--platine` | Gehäuse: Abstandsbolzen für eine Platine – Vorlage `rpi`, `rpi_zero`, `uno`, `mega`, Lochraster `lr70x50` (auch `lr80x20`, `lr70x30`, `lr60x40`, `lr80x60`, `lr90x70`, `lr120x80`, `lr150x90`) oder eigenes Lochbild `BxH:LXxLY` (Platine × Lochabstand in mm, z. B. `60x40:50x30`) |
+| `--platine-lage`, `--platine-drehung` | Platinenmitte relativ zur Gehäusemitte `DX,DY` in mm; Drehung 0/90/180/270° gegen den Uhrzeigersinn |
+| `--bolzen-hoehe`, `--befestigung`, `--bauteilhoehe` | Bolzenhöhe über der Rückwand (Standard 5 mm); `m3_einsatz`, `m25_einsatz`, `m2_einsatz`, `m3_schraube`, `m25_schraube`, `m2_schraube` (Standard passend zur Vorlage); Höhe der Bauteile über der Platine (Prüfung gegen den Deckel) |
 | `--name`, `--ordner` | Dateiname / Ausgabeordner (Standard `ausgabe/`) |
 
 ## Winkel, T-Stück und Kreuzung
@@ -142,6 +187,7 @@ Feinmaße (Rastwulst, Zungendicke, Spiel, Langloch-Toleranz) stehen oben in `ska
 |---|---|
 | `skadis.py` | Geometrie (CadQuery) und Kommandozeile |
 | `skadis_gui.py` | Oberfläche (PySide6 + VTK) |
+| `anordnung.py` | Anordnung auf der Lochplatte (eigenes Fenster) |
 | `vr_ansicht.py` | VR-Ansicht (OpenXR über pyopenxr), eigener Prozess |
 | `i18n.py` | Übersetzungen Deutsch / Englisch |
 

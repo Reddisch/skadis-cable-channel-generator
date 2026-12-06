@@ -250,7 +250,166 @@ EN = {
     "In dieser Lage auf der Platte ist kein Verbinder möglich – Verschiebung ändern oder Höhe bzw. Spalten vergrößern.":
         "No room for a connector in this position on the board – change the shift or increase height or columns.",
 
-    # --- VR-Ansicht (vr_ansicht.py) -----------------------------------------------------------
+    # --- Anordnung auf der Lochplatte (anordnung.py) ----------------------------------------------
+    "Auf Skadis-Board anordnen …": "Arrange on Skadis board …",
+    "Eigenes Fenster mit einer Skadis-Lochplatte (Größe wählbar), auf der die erzeugten Teile\nzusammengesetzt werden – "
+    "Stückliste, STEP-Export und VR-Ansicht der Anordnung.":
+        "Separate window with a Skadis pegboard (selectable size) on which the generated parts\ncan be put together – "
+        "parts list, STEP export and VR view of the arrangement.",
+    "Skadis-Anordnung": "Skadis arrangement",
+    "Teil anklicken und ziehen · Pfeiltasten verschieben · Entf entfernen · Strg+D duplizieren":
+        "Click and drag a part · arrow keys move · Del removes · Ctrl+D duplicates",
+    "Lochplatte": "Pegboard",
+    "Größe:": "Size:",
+    "Breite:": "Width:",
+    "IKEA Skådis 36 × 56 cm": "IKEA Skådis 36 × 56 cm",
+    "IKEA Skådis 56 × 56 cm": "IKEA Skådis 56 × 56 cm",
+    "IKEA Skådis 76 × 56 cm": "IKEA Skådis 76 × 56 cm",
+    "eigene Größe": "custom size",
+    "{b} × {h} mm, {n} Löcher": "{b} × {h} mm, {n} holes",
+    "Teile": "Parts",
+    "Aktuelles Teil aus dem Hauptfenster hinzufügen": "Add current part from the main window",
+    "(Pfeiltasten in der Ansicht)": "(arrow keys in the view)",
+    "Einrasten beim Ziehen und Schrittweite der Pfeiltasten": "Snapping while dragging and step of the arrow keys",
+    "Duplizieren": "Duplicate",
+    "Entfernen": "Remove",
+    "Alle entfernen": "Remove all",
+    "Alle Teile von der Platte entfernen?": "Remove all parts from the board?",
+    "Verbinder + Verriegelung anzeigen": "Show connectors + locks",
+    "Datei": "File",
+    "Speichern …": "Save …",
+    "Laden …": "Load …",
+    "Stückliste …": "Parts list …",
+    "Alle Teile als STEP …": "All parts as STEP …",
+    "Anordnung als STEP …": "Arrangement as STEP …",
+    "Anordnung mit Lochplatte (dauert länger)": "Arrangement with pegboard (takes longer)",
+    "Teil ziehen: verschieben · sonst links ziehen: drehen · Mausrad: zoomen · Mitte/Shift+Links: verschieben der "
+    "Ansicht · R: Teil drehen": "Drag a part: move · otherwise left drag: rotate · wheel: zoom · middle/Shift+left: pan the "
+    "view · R: rotate part",
+    "Spalte {x}, Zeile {y}": "column {x}, row {y}",
+    "(gezählt von oben links)": "(counted from top left)",
+    "wird berechnet …": "being calculated …",
+    "Kein Teil gewählt.": "No part selected.",
+    "Noch keine Teile – im Hauptfenster ein Teil einstellen und „Aktuelles Teil hinzufügen“ drücken.":
+        "No parts yet – set up a part in the main window and press “Add current part”.",
+    "Lochlage: ": "Slot position: ",
+    "{n} Verbinder": "{n} connectors",
+    "ragt über die Lochplatte": "sticks out over the pegboard",
+    "überlappt mit Teil {n}": "overlaps with part {n}",
+    "{n} Verbinder ohne Loch in der Platte": "{n} connectors without a hole in the board",
+    "Teil kann nicht erzeugt werden": "Part cannot be generated",
+    "Keine Skadis-Anordnung": "Not a Skadis arrangement",
+    "Anordnung speichern": "Save arrangement",
+    "Anordnung laden": "Load arrangement",
+    "Skadis-Anordnung (*.json)": "Skadis arrangement (*.json)",
+    "Gespeichert: ": "Saved: ",
+    "Es werden noch Teile berechnet – bitte kurz warten.": "Parts are still being calculated – please wait a moment.",
+    "Noch keine Teile auf der Platte.": "No parts on the board yet.",
+    "Stückliste": "Parts list",
+    "Anzahl": "Quantity",
+    "Art": "Type",
+    "Teil (Dateiname)": "Part (file name)",
+    "Maße (mm)": "Dimensions (mm)",
+    "Verbinder je Teil": "Connectors per part",
+    "Summe: {t} Teile ({v} verschiedene), {n} Verbinder + {n} Verriegelungen":
+        "Total: {t} parts ({v} different), {n} connectors + {n} locks",
+    "Als CSV speichern …": "Save as CSV …",
+    "Schließen": "Close",
+    "Stückliste speichern": "Save parts list",
+    "Exportiere Teile …": "Exporting parts …",
+    "Abbrechen": "Cancel",
+    "Anordnung als STEP": "Arrangement as STEP",
+    "Exportiere Anordnung …": "Exporting arrangement …",
+    "Lochplatte wird erzeugt …": "Generating pegboard …",
+    "Speichere STEP …": "Saving STEP …",
+    "{t} Teile  ·  {n} Verbinder": "{t} parts  ·  {n} connectors",
+
+    "Standardwerte": "Defaults",
+    "Tiefe 25 mm, Rückwand 2 mm, Skadis-Platte 5 mm": "Depth 25 mm, back wall 2 mm, Skadis board 5 mm",
+    "↻ 90° drehen": "↻ Rotate 90°",
+    "↺ 90° drehen": "↺ Rotate 90°",
+    "Im Uhrzeigersinn drehen (Taste R in der Ansicht)": "Rotate clockwise (key R in the view)",
+    "Gegen den Uhrzeigersinn drehen (Umschalt+R in der Ansicht)": "Rotate counter-clockwise (Shift+R in the view)",
+    "Das Teil wird als gedrehte Variante neu erzeugt (senkrecht ↔ waagerecht), damit seine Langlöcher weiter auf die Platte passen.":
+        "The part is regenerated as a rotated variant (vertical ↔ horizontal) so that its slots still fit the board.",
+    # --- Platine / Abstandsbolzen
+    "Raspberry Pi 3 / 4 / 5": "Raspberry Pi 3 / 4 / 5",
+    "Raspberry Pi Zero": "Raspberry Pi Zero",
+    "Arduino Uno": "Arduino Uno",
+    "Arduino Mega 2560": "Arduino Mega 2560",
+    "Eigene (Rechteck)": "Custom (rectangle)",
+    "M3 Gewindeeinsatz (einschmelzen)": "M3 heat-set insert",
+    "M2,5 Gewindeeinsatz (einschmelzen)": "M2.5 heat-set insert",
+    "M3 Schraube, selbstschneidend": "M3 screw, self-tapping",
+    "M2,5 Schraube, selbstschneidend": "M2.5 screw, self-tapping",
+    "Platine: Lochabstand muss kleiner als die Platine sein.": "PCB: hole spacing must be smaller than the board.",
+    "Unbekannte Befestigung '{b}'.": "Unknown fastening '{b}'.",
+    "Abstandsbolzen zu niedrig für die Befestigung: mindestens {h} mm.":
+        "Standoffs too low for the fastening: at least {h} mm.",
+    "Platine mit Bauteilen zu hoch: {o} mm über der Rückseite, unter dem Deckel ist nur bis {t} mm Platz – Tiefe "
+    "erhöhen oder Bolzen kürzer.":
+        "PCB with components too high: {o} mm above the back, there is only room up to {t} mm below the lid – "
+        "increase the depth or use shorter standoffs.",
+    "Platine passt an dieser Stelle nicht ins Gehäuse (Wände, Rastzungen des Deckels).":
+        "The PCB does not fit into the enclosure at this position (walls, snap tongues of the lid).",
+    "Die Abstandsbolzen lassen weniger als {n} Verbinder übrig.": "The standoffs leave fewer than {n} connectors.",
+    "Platine läge auf der Verriegelung eines Verbinders – Bolzen mindestens {h} mm hoch.":
+        "The PCB would rest on a connector lock – standoffs at least {h} mm high.",
+    "Freie Lage z. B. bei X = {x} mm, Y = {y} mm (Knopf „Freie Lage suchen“).":
+        "Free position e.g. at X = {x} mm, Y = {y} mm (button \"Find free position\").",
+    "Keine freie Lage gefunden – Gehäuse größer machen, Platine drehen oder Bolzen höher.":
+        "No free position found – make the enclosure larger, rotate the PCB or use higher standoffs.",
+    "Keine passende Lage gefunden – Gehäuse größer machen, Platine drehen oder Bolzen höher.":
+        "No suitable position found – make the enclosure larger, rotate the PCB or use higher standoffs.",
+    "Platine: ": "PCB: ",
+    "Abstandsbolzen für Platine": "Standoffs for a PCB",
+    "Nur Gehäuse: Bolzen auf der Rückwand, auf die eine Platine geschraubt wird.\nVerbinder, die einem Bolzen im Weg "
+    "sind, entfallen (kein Langloch an dieser Stelle).":
+        "Enclosures only: standoffs on the back wall to screw a PCB onto.\nConnectors in the way of a standoff are "
+        "left out (no slot at that spot).",
+    "Breite der Platine": "Width of the PCB",
+    "Höhe der Platine": "Height of the PCB",
+    "Lochabstand waagerecht (Mitte zu Mitte)": "Horizontal hole spacing (centre to centre)",
+    "Lochabstand senkrecht (Mitte zu Mitte)": "Vertical hole spacing (centre to centre)",
+    "Platine gegen den Uhrzeigersinn drehen": "Rotate the PCB counter-clockwise",
+    "Lage der Platinenmitte relativ zur Gehäusemitte (+ = rechts)":
+        "Position of the PCB centre relative to the enclosure centre (+ = right)",
+    "Lage der Platinenmitte relativ zur Gehäusemitte (+ = oben)":
+        "Position of the PCB centre relative to the enclosure centre (+ = up)",
+    "Höhe der Abstandsbolzen über der Rückwand": "Height of the standoffs above the back wall",
+    "Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben) oder Kernloch für eine "
+    "selbstschneidende Schraube":
+        "Hole in the standoffs: heat-set insert (pressed in with a soldering iron) or pilot hole for a "
+        "self-tapping screw",
+    "Höchstes Bauteil über der Platine – wird gegen den Deckel geprüft":
+        "Tallest component above the PCB – checked against the lid",
+    "Freie Lage suchen": "Find free position",
+    "Sucht die Lage, an der die Platine passt und die wenigsten Verbinder entfallen\n(bei Gleichstand die "
+    "nächstgelegene).":
+        "Finds the position where the PCB fits and the fewest connectors are left out\n(the nearest one if several "
+        "are equal).",
+    "Vorlage:": "Template:",
+    "Platine (B × H):": "PCB (W × H):",
+    "Lochabstand (X × Y):": "Hole spacing (X × Y):",
+    "Drehung:": "Rotation:",
+    "Lage X / Y:": "Position X / Y:",
+    "Bolzenhöhe:": "Standoff height:",
+    "Befestigung:": "Fastening:",
+    "Bauteilhöhe:": "Component height:",
+    "Platine + Bauraum anzeigen": "Show PCB + component space",
+    "Platine: {n} Abstandsbolzen, {w} Verbinder entfallen": "PCB: {n} standoffs, {w} connectors left out",
+    # --- Lochrasterplatinen
+    "Lochraster 80 × 20 mm": "Perfboard 80 × 20 mm",
+    "Lochraster 70 × 30 mm": "Perfboard 70 × 30 mm",
+    "Lochraster 60 × 40 mm": "Perfboard 60 × 40 mm",
+    "Lochraster 70 × 50 mm": "Perfboard 70 × 50 mm",
+    "Lochraster 80 × 60 mm": "Perfboard 80 × 60 mm",
+    "Lochraster 90 × 70 mm": "Perfboard 90 × 70 mm",
+    "Lochraster 120 × 80 mm": "Perfboard 120 × 80 mm",
+    "Lochraster 150 × 90 mm": "Perfboard 150 × 90 mm",
+    "M2 Gewindeeinsatz (einschmelzen)": "M2 heat-set insert",
+    "M2 Schraube, selbstschneidend": "M2 screw, self-tapping",
+# --- VR-Ansicht (vr_ansicht.py) -----------------------------------------------------------
     "VR-Ansicht (Spiegel, linkes Auge) – {name}": "VR view (mirror, left eye) – {name}",
     "Maßstab {scale}": "Scale {scale}",
     "Greiftaste: greifen – drehen und verschieben": "Grip: grab – rotate and move",

@@ -58,6 +58,8 @@ FARBE_DECKEL = (0.92, 0.62, 0.25)
 FARBE_PLATTE = (0.93, 0.91, 0.86)
 FARBE_VERBINDER = (0.20, 0.20, 0.22)
 FARBE_ABDECKUNG = (0.80, 0.82, 0.84)
+FARBE_PLATINE = (0.13, 0.50, 0.28)
+FARBE_BAURAUM = (0.55, 0.85, 0.55)
 
 
 # --------------------------------------------------------------------------------------
@@ -163,6 +165,16 @@ def kanonischer_versatz(vx, vy):
     return (vx, vy) if laenge((vx, vy))[0] <= laenge(best)[0] else best
 
 
+def lage_beschreibung(vx, vy):
+    """Verschiebung (mm) als Text, z.B. „→ ½ Spalte, ↓ 1 Zeile“ (leer = Standardlage)."""
+    teile = []
+    if vx:
+        teile.append(f"{'→' if vx > 0 else '←'} {raster_bruch(vx)} {T('Spalte' if abs(vx) <= 20 else 'Spalten')}")
+    if vy:
+        teile.append(f"{'↑' if vy > 0 else '↓'} {raster_bruch(vy)} {T('Zeile' if abs(vy) <= 20 else 'Zeilen')}")
+    return ", ".join(teile)
+
+
 def raster_bruch(v):
     """mm -> Spalten/Zeilen als Text: 10 -> ½, 20 -> 1, 30 -> 1½."""
     n = abs(v) / skadis.RASTER
@@ -185,15 +197,26 @@ class Rechner(QtCore.QThread):
 
     def run(self):
         try:
-            u, d, pts, dims = skadis.bauteil(**self.params)
-            erg = dict(params=self.params, unterteil=u, deckel=d, pts=pts, dims=dims,
-                       netz_u=netz(u), netz_d=netz(d), netz_p=None, netz_v=None, netz_a=None)
-            v = skadis.verbinder(pts, self.params["platte"])
-            if v is not None:
-                erg["netz_v"] = netz(skadis.verbinder([(0.0, 0.0)], self.params["platte"]))   # ein Verbinder, Mitte bei 0,0
-                erg["netz_a"] = netz(skadis.abdeckung(pts, self.params["platte"]))
-            if self.mit_platte:
-                erg["netz_p"] = netz(skadis_platte(pts, dims[0], dims[1], self.params["platte"]), tol=0.2)
+            with skadis.CAD_LOCK:
+                u, d, pts, dims = skadis.bauteil(**self.params)
+                erg = dict(params=self.params, unterteil=u, deckel=d, pts=pts, dims=dims,
+                           netz_u=netz(u), netz_d=netz(d), netz_p=None, netz_v=None, netz_a=None)
+                v = skadis.verbinder(pts, self.params["platte"])
+                if v is not None:
+                    erg["netz_v"] = netz(skadis.verbinder([(0.0, 0.0)], self.params["platte"]))   # ein Verbinder, Mitte 0,0
+                    erg["netz_a"] = netz(skadis.abdeckung(pts, self.params["platte"]))
+                if self.mit_platte:
+                    erg["netz_p"] = netz(skadis_platte(pts, dims[0], dims[1], self.params["platte"]), tol=0.2)
+                pl = skadis.platine_normal(self.params.get("platine")) if self.params["art"] == "gehaeuse" else None
+                erg["netz_pl"] = erg["netz_raum"] = None
+                erg["entfallen"] = 0
+                if pl:
+                    lp, raum = skadis.platine_koerper(pl, dims[0], dims[1], self.params["boden"])
+                    erg["netz_pl"] = netz(lp)
+                    erg["netz_raum"] = netz(raum) if raum is not None else None
+                    alle, _ = skadis.verbinder_lagen("gehaeuse", self.params["spalten"], self.params["hoehe"], None,
+                                                     self.params["versatz_x"], self.params["versatz_y"])
+                    erg["entfallen"] = len(alle) - len(pts)
             self.fertig.emit(self.nr, erg)
         except skadis.ParameterFehler as e:
             self.fehler.emit(self.nr, str(e))
@@ -307,6 +330,26 @@ class KabelTabelle(QtWidgets.QWidget):
         return [f"{w}:{b:g}x{h:g}" + (f"@{p:g}" if p > 0 else "") for w, b, h, p in self.werte()]
 
 
+class RadSperre(QtCore.QObject):
+    """Mausrad ändert keine Werte in Eingabefeldern, Auswahllisten und Schiebereglern (sonst verstellt man sie
+    versehentlich beim Scrollen durchs Menü). Das Rad scrollt stattdessen den umgebenden Bereich weiter.
+    Gilt für alle Fenster der Anwendung (auch die Anordnung)."""
+    GESPERRT = (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox, QtWidgets.QAbstractSlider)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.Wheel and isinstance(obj, self.GESPERRT) \
+                and not isinstance(obj, QtWidgets.QScrollBar):
+            # nächster umgebender Bereich, der wirklich scrollen kann (Tabelle ohne Bildlauf -> Menü)
+            w = obj.parentWidget()
+            while w is not None and not (isinstance(w, QtWidgets.QAbstractScrollArea)
+                                         and w.verticalScrollBar().maximum() > 0):
+                w = w.parentWidget()
+            if w is not None:
+                QtWidgets.QApplication.sendEvent(w.verticalScrollBar(), ev)
+            return True
+        return False
+
+
 # --------------------------------------------------------------------------------------
 # Hauptfenster
 # --------------------------------------------------------------------------------------
@@ -316,12 +359,14 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.setWindowTitle(T("Skadis Kabelkanal & Gehäuse – Generator"))
         self.resize(1400, 860)
         self.settings = QtCore.QSettings("SkadisGenerator", "GUI")
+        self.radsperre = RadSperre(self)
+        QtWidgets.QApplication.instance().installEventFilter(self.radsperre)
 
         self.nr = 0
         self.rechner = None
         self.erneut = False
         self.ergebnis = None
-        self.actors = {"u": [], "d": [], "p": [], "v": [], "a": []}
+        self.actors = {"u": [], "d": [], "p": [], "v": [], "a": [], "pl": [], "raum": []}
         self.kamera_gesetzt = False
 
         self.timer = QtCore.QTimer(self, singleShot=True, interval=450)
@@ -439,6 +484,10 @@ class Hauptfenster(QtWidgets.QMainWindow):
         f.addRow(T("Tiefe:"), self.tiefe)
         f.addRow(T("Rückwand:"), self.boden)
         f.addRow(T("Skadis-Platte:"), self.platte)
+        std = QtWidgets.QPushButton(T("Standardwerte"))
+        std.setToolTip(T("Tiefe 25 mm, Rückwand 2 mm, Skadis-Platte 5 mm"))
+        std.clicked.connect(self._standardwerte)
+        f.addRow("", std)
         f.addRow(T("Lage auf der Platte:"), lage)
         f.addRow("", self.lage_info)
         f.addRow("", self.lueftung)
@@ -450,6 +499,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.kabel = KabelTabelle()
         l2.addWidget(self.kabel)
         lay.addWidget(g2)
+        lay.addWidget(self._platine_gruppe())
 
         g3 = QtWidgets.QGroupBox(T("Ansicht"))
         f3 = QtWidgets.QFormLayout(g3)
@@ -461,6 +511,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.zeige_verbinder.setChecked(True)
         self.zeige_abdeckung = QtWidgets.QCheckBox(T("Abdeckung anzeigen"))
         self.zeige_abdeckung.setChecked(True)
+        self.zeige_platine = QtWidgets.QCheckBox(T("Platine + Bauraum anzeigen"))
+        self.zeige_platine.setChecked(True)
         self.explosion = QtWidgets.QSlider(QtCore.Qt.Horizontal)
         self.explosion.setRange(0, 80)
         self.explosion.setValue(25)
@@ -476,6 +528,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
         f3.addRow(self.zeige_platte)
         f3.addRow(self.zeige_verbinder)
         f3.addRow(self.zeige_abdeckung)
+        f3.addRow(self.zeige_platine)
         f3.addRow(T("Deckel abheben:"), self.explosion)
         f3.addRow(T("Verbinder herausziehen:"), self.hub_verbinder)
         f3.addRow(T("Abdeckung abheben:"), self.hub_abdeckung)
@@ -485,6 +538,12 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.vr_knopf.clicked.connect(self.vr_umschalten)
         f3.addRow(self.vr_knopf)
         self.vr = None
+        self.anordnung = None
+        anordnen = QtWidgets.QPushButton(T("Auf Skadis-Board anordnen …"))
+        anordnen.setToolTip(T("Eigenes Fenster mit einer Skadis-Lochplatte (Größe wählbar), auf der die erzeugten "
+                              "Teile\nzusammengesetzt werden – Stückliste, STEP-Export und VR-Ansicht der Anordnung."))
+        anordnen.clicked.connect(self.anordnung_oeffnen)
+        f3.addRow(anordnen)
         lay.addWidget(g3)
 
         g4 = QtWidgets.QGroupBox(T("Export (STEP)"))
@@ -529,7 +588,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.platte.valueChanged.connect(self._platte_geaendert)
         self.zeige_platte.toggled.connect(self._geaendert)
         self.zeige_deckel.toggled.connect(self._sichtbarkeit)
-        for sig in (self.zeige_verbinder.toggled, self.zeige_abdeckung.toggled, self.explosion.valueChanged,
+        for sig in (self.zeige_verbinder.toggled, self.zeige_abdeckung.toggled, self.zeige_platine.toggled,
+                    self.explosion.valueChanged,
                     self.hub_verbinder.valueChanged, self.hub_abdeckung.valueChanged):
             sig.connect(self._sichtbarkeit)
 
@@ -539,6 +599,107 @@ class Hauptfenster(QtWidgets.QMainWindow):
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.links_scroll = scroll
         return scroll
+
+    def _platine_gruppe(self):
+        """Abstandsbolzen für eine Platine (nur Gehäuse)."""
+        g = QtWidgets.QGroupBox(T("Abstandsbolzen für Platine"))
+        g.setCheckable(True)
+        g.setChecked(False)
+        g.setToolTip(T("Nur Gehäuse: Bolzen auf der Rückwand, auf die eine Platine geschraubt wird.\n"
+                       "Verbinder, die einem Bolzen im Weg sind, entfallen (kein Langloch an dieser Stelle)."))
+        self.pl_gruppe = g
+        f = QtWidgets.QFormLayout(g)
+        self.pl_form = f
+        self.pl_vorlage = QtWidgets.QComboBox()
+        for key, v in skadis.PLATINEN.items():
+            self.pl_vorlage.addItem(T(v[0]), key)
+        st = skadis.PLATINE_STANDARD
+        self.pl_b = self._dspin(st["b"], 5, 1000, 1, T("Breite der Platine"))
+        self.pl_h = self._dspin(st["h"], 5, 1000, 1, T("Höhe der Platine"))
+        self.pl_lx = self._dspin(st["lx"], 1, 1000, 0.5, T("Lochabstand waagerecht (Mitte zu Mitte)"))
+        self.pl_ly = self._dspin(st["ly"], 1, 1000, 0.5, T("Lochabstand senkrecht (Mitte zu Mitte)"))
+
+        def paar(a, b):
+            w = QtWidgets.QWidget()
+            h = QtWidgets.QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(a, 1)
+            h.addWidget(QtWidgets.QLabel("×"))
+            h.addWidget(b, 1)
+            return w
+        self.pl_groesse = paar(self.pl_b, self.pl_h)
+        self.pl_abstand = paar(self.pl_lx, self.pl_ly)
+        self.pl_drehung = QtWidgets.QComboBox()
+        for d in (0, 90, 180, 270):
+            self.pl_drehung.addItem(f"{d}°", d)
+        self.pl_drehung.setToolTip(T("Platine gegen den Uhrzeigersinn drehen"))
+        self.pl_dx = self._dspin(0, -1000, 1000, 1, T("Lage der Platinenmitte relativ zur Gehäusemitte (+ = rechts)"))
+        self.pl_dy = self._dspin(0, -1000, 1000, 1, T("Lage der Platinenmitte relativ zur Gehäusemitte (+ = oben)"))
+        self.pl_lage = paar(self.pl_dx, self.pl_dy)
+        self.pl_bolzen = self._dspin(st["bolzen"], 1, 200, 0.5, T("Höhe der Abstandsbolzen über der Rückwand"))
+        self.pl_bef = QtWidgets.QComboBox()
+        for key, v in skadis.BEFESTIGUNGEN.items():
+            self.pl_bef.addItem(T(v[0]), key)
+        self.pl_bef.setToolTip(T("Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben) oder "
+                                 "Kernloch für eine selbstschneidende Schraube"))
+        self.pl_bauteile = self._dspin(st["bauteile"], 0, 500, 1, T("Höchstes Bauteil über der Platine – wird gegen "
+                                                                     "den Deckel geprüft"))
+        frei = QtWidgets.QPushButton(T("Freie Lage suchen"))
+        frei.setToolTip(T("Sucht die Lage, an der die Platine passt und die wenigsten Verbinder entfallen\n"
+                          "(bei Gleichstand die nächstgelegene)."))
+        frei.clicked.connect(self._platine_frei)
+        f.addRow(T("Vorlage:"), self.pl_vorlage)
+        f.addRow(T("Platine (B × H):"), self.pl_groesse)
+        f.addRow(T("Lochabstand (X × Y):"), self.pl_abstand)
+        f.addRow(T("Drehung:"), self.pl_drehung)
+        f.addRow(T("Lage X / Y:"), self.pl_lage)
+        f.addRow(frei)
+        f.addRow(T("Bolzenhöhe:"), self.pl_bolzen)
+        f.addRow(T("Befestigung:"), self.pl_bef)
+        f.addRow(T("Bauteilhöhe:"), self.pl_bauteile)
+        self.pl_vorlage.currentIndexChanged.connect(self._platine_vorlage)
+        self._platine_vorlage()
+        g.toggled.connect(self._geaendert)
+        for sig in (self.pl_vorlage.currentIndexChanged, self.pl_drehung.currentIndexChanged,
+                    self.pl_bef.currentIndexChanged):
+            sig.connect(self._geaendert)
+        for sp in (self.pl_b, self.pl_h, self.pl_lx, self.pl_ly, self.pl_dx, self.pl_dy, self.pl_bolzen,
+                   self.pl_bauteile):
+            sp.valueChanged.connect(self._geaendert)
+        return g
+
+    def _platine_vorlage(self, *_):
+        key = self.pl_vorlage.currentData()
+        eigen = key == "eigen"
+        self.pl_form.setRowVisible(self.pl_groesse, eigen)
+        self.pl_form.setRowVisible(self.pl_abstand, eigen)
+        if not eigen:
+            self.pl_bef.setCurrentIndex(max(0, self.pl_bef.findData(skadis.PLATINEN[key][4])))
+
+    def _platine_params(self):
+        return dict(vorlage=self.pl_vorlage.currentData(), b=self.pl_b.value(), h=self.pl_h.value(),
+                    lx=self.pl_lx.value(), ly=self.pl_ly.value(), dx=self.pl_dx.value(), dy=self.pl_dy.value(),
+                    drehung=self.pl_drehung.currentData(), bolzen=self.pl_bolzen.value(),
+                    befestigung=self.pl_bef.currentData(), bauteile=self.pl_bauteile.value())
+
+    def _platine_frei(self):
+        p = self.params()
+        if not p["platine"]:
+            return
+        try:
+            pts, (B, H) = skadis.verbinder_lagen("gehaeuse", p["spalten"], p["hoehe"], None, p["versatz_x"],
+                                                 p["versatz_y"])
+            frei = skadis.platine_ausweichen(skadis.platine_normal(p["platine"]), B, H, p["tiefe"], p["boden"],
+                                             skadis.klemmdicke(p["platte"]), pts)
+        except skadis.ParameterFehler as e:
+            QtWidgets.QMessageBox.warning(self, T("Freie Lage suchen"), str(e))
+            return
+        if frei is None:
+            QtWidgets.QMessageBox.information(self, T("Freie Lage suchen"), T(
+                "Keine passende Lage gefunden – Gehäuse größer machen, Platine drehen oder Bolzen höher."))
+            return
+        self.pl_dx.setValue(frei[0])
+        self.pl_dy.setValue(frei[1])
 
     def _links_anpassen(self):
         """Parameterbereich so breit, dass alle Felder ganz zu sehen sind (Inhalt + senkrechte Bildlaufleiste +
@@ -564,14 +725,9 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self._geaendert()
 
     def _lage_text(self):
-        vx, vy = self.versatz
-        teile = []
-        if vx:
-            teile.append(f"{'→' if vx > 0 else '←'} {raster_bruch(vx)} {T('Spalte' if abs(vx) <= 20 else 'Spalten')}")
-        if vy:
-            teile.append(f"{'↑' if vy > 0 else '↓'} {raster_bruch(vy)} {T('Zeile' if abs(vy) <= 20 else 'Zeilen')}")
-        self.lage_info.setText(T("verschoben: ") + ", ".join(teile) if teile else T("Standardlage"))
-        self.lage_info.setStyleSheet("color: #e67e22; font-weight: bold;" if teile else "color: gray;")
+        text = lage_beschreibung(*self.versatz)
+        self.lage_info.setText(T("verschoben: ") + text if text else T("Standardlage"))
+        self.lage_info.setStyleSheet("color: #e67e22; font-weight: bold;" if text else "color: gray;")
 
     def _dspin(self, wert, mini, maxi, schritt, tip):
         s = QtWidgets.QDoubleSpinBox()
@@ -644,6 +800,11 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.kabel.set_waende(skadis.waende_von(p["art"], p["richtung"], p["spalten"], p["hoehe"],
                                                 p["abgang_v"], p["abgang_h"]))
 
+    def _standardwerte(self):
+        self.platte.setValue(skadis.PLATTE)          # zuerst: legt das Minimum der Rückwand fest
+        self.boden.setValue(2)
+        self.tiefe.setValue(25)
+
     def _platte_geaendert(self, *_):
         # Rückwand kann nicht dünner sein als die Klemmdicke des Verbinders
         klemm = round(skadis.klemmdicke(self.platte.value()), 2)
@@ -654,6 +815,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
 
     def _art_geaendert(self, *_):
         kanal = self.art.currentData() != "gehaeuse"
+        self.pl_gruppe.setVisible(not kanal)
         self._richtungen_fuellen()
         self._abzweig_felder()
         self._waende_aktualisieren()
@@ -684,11 +846,14 @@ class Hauptfenster(QtWidgets.QMainWindow):
             versatz_x=self.versatz[0],
             versatz_y=self.versatz[1],
             angeschnitten=self.angeschnitten.isChecked(),
+            platine=self._platine_params() if self.art.currentData() == "gehaeuse" and self.pl_gruppe.isChecked()
+            else None,
         )
 
     def auto_name(self, p):
         return skadis.auto_name(p["art"], p["spalten"], p["hoehe"], p["tiefe"], p["richtung"],
-                                p["abgang_v"], p["abgang_h"], p["versatz_x"], p["versatz_y"], p["angeschnitten"])
+                                p["abgang_v"], p["abgang_h"], p["versatz_x"], p["versatz_y"], p["angeschnitten"],
+                                p.get("platine"))
 
     # ---------------- Vorschau ----------------
     def _vorschau_bereich(self):
@@ -857,6 +1022,9 @@ class Hauptfenster(QtWidgets.QMainWindow):
                     self.actors["v"].append(a)
                     self.verbinder_lagen.append((a, x, y))
         self.actors["a"] = actors(*erg["netz_a"], FARBE_ABDECKUNG) if erg["netz_a"] else []
+        self.actors["pl"] = actors(*erg["netz_pl"], FARBE_PLATINE) if erg.get("netz_pl") else []
+        self.actors["raum"] = actors(*erg["netz_raum"], FARBE_BAURAUM, opacity=0.18, kanten=False) \
+            if erg.get("netz_raum") else []
         for liste in self.actors.values():
             for a in liste:
                 self.ren.AddActor(a)
@@ -869,7 +1037,10 @@ class Hauptfenster(QtWidgets.QMainWindow):
                 B=z(f"{B:.1f}"), H=z(f"{H:.1f}"), T=z(f"{Tiefe:.1f}"), D=z(f"{skadis.DECKEL:g}")) + "<br>"
             + T("Langlöcher / Verbinder: {n}").format(n=len(erg["pts"])) + "<br>"
             + T("Klemmdicke an Verbindern: {k} mm").format(k=z(f"{skadis.klemmdicke(p['platte']):.2f}")) + "<br>"
-            + T("Innenraum frei bis Rastzunge: {f} mm").format(f=z(f"{Tiefe - p['boden'] - skadis.D_ZUNGE:.1f}")))
+            + T("Innenraum frei bis Rastzunge: {f} mm").format(f=z(f"{Tiefe - p['boden'] - skadis.D_ZUNGE:.1f}"))
+            + (("<br>" + T("Platine: {n} Abstandsbolzen, {w} Verbinder entfallen").format(
+                n=len(skadis.platine_geometrie(skadis.platine_normal(p["platine"]))[2]), w=erg["entfallen"]))
+               if erg.get("netz_pl") else ""))
         self.statusBar().showMessage(T("Vorschau aktualisiert"))
         self._sichtbarkeit()
         if not self.kamera_gesetzt:
@@ -888,6 +1059,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
             a.SetPosition(0, 0, z)
         for a in self.actors["p"]:
             a.SetVisibility(self.zeige_platte.isChecked())
+        for a in self.actors["pl"] + self.actors["raum"]:
+            a.SetVisibility(self.zeige_platine.isChecked())
         # Verbinder: erstes Viertel des Reglers 0..90° drehen, danach bis 80 mm nach vorn ziehen
         t = self.hub_verbinder.value() / self.hub_verbinder.maximum()
         winkel = 90.0 * min(t / 0.25, 1.0)
@@ -913,7 +1086,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
         if not self.ergebnis or self.ergebnis["params"] != p:
             QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
             try:
-                u, d, pts, dims = skadis.bauteil(**p)
+                with skadis.CAD_LOCK:
+                    u, d, pts, dims = skadis.bauteil(**p)
             except skadis.ParameterFehler as e:
                 QtWidgets.QApplication.restoreOverrideCursor()
                 QtWidgets.QMessageBox.warning(self, T("Fehler"), str(e))
@@ -925,11 +1099,12 @@ class Hauptfenster(QtWidgets.QMainWindow):
         ordner = self.ordner.text().strip() or os.path.join(HIER, "ausgabe")
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            dateien = list(skadis.export(u, d, name, ordner, dims))
-            if self.baugruppe.isChecked():
-                dateien.append(skadis.export_baugruppe(u, d, pts, name, ordner, p["platte"]))
-            if self.mit_verbinder.isChecked():
-                dateien.extend(skadis.export_verbinder(ordner))
+            with skadis.CAD_LOCK:
+                dateien = list(skadis.export(u, d, name, ordner, dims))
+                if self.baugruppe.isChecked():
+                    dateien.append(skadis.export_baugruppe(u, d, pts, name, ordner, p["platte"]))
+                if self.mit_verbinder.isChecked():
+                    dateien.extend(skadis.export_verbinder(ordner))
         except Exception as e:  # noqa: BLE001
             QtWidgets.QApplication.restoreOverrideCursor()
             QtWidgets.QMessageBox.critical(self, T("Export fehlgeschlagen"), str(e))
@@ -963,6 +1138,20 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.baugruppe.setChecked(s.value("baugruppe", "false") == "true")
         self.mit_verbinder.setChecked(s.value("mit_verbinder", "false") == "true")
         self.lueftung.setChecked(s.value("lueftung", "false") == "true")
+        try:
+            pl = json.loads(s.value("platine", "") or "{}")
+        except ValueError:
+            pl = {}
+        if pl:
+            self.pl_gruppe.setChecked(bool(pl.get("an")))
+            self.pl_vorlage.setCurrentIndex(max(0, self.pl_vorlage.findData(pl.get("vorlage"))))
+            for k, sp in (("b", self.pl_b), ("h", self.pl_h), ("lx", self.pl_lx), ("ly", self.pl_ly),
+                          ("dx", self.pl_dx), ("dy", self.pl_dy), ("bolzen", self.pl_bolzen),
+                          ("bauteile", self.pl_bauteile)):
+                if k in pl:
+                    sp.setValue(float(pl[k]))
+            self.pl_drehung.setCurrentIndex(max(0, self.pl_drehung.findData(int(pl.get("drehung", 0)))))
+            self.pl_bef.setCurrentIndex(max(0, self.pl_bef.findData(pl.get("befestigung"))))
         self.angeschnitten.setChecked(s.value("angeschnitten", "false") == "true")
         self.versatz = kanonischer_versatz(float(s.value("versatz_x", 0)), float(s.value("versatz_y", 0)))
         self.schritt.setCurrentIndex(max(0, self.schritt.findData(float(s.value("schritt", 20)))))
@@ -1064,7 +1253,17 @@ class Hauptfenster(QtWidgets.QMainWindow):
             self.close()
             QtCore.QProcess.startDetached(sys.executable, [os.path.abspath(__file__)])
 
+    def anordnung_oeffnen(self):
+        if self.anordnung is None:
+            import anordnung       # erst hier: das Modul importiert seinerseits skadis_gui
+            self.anordnung = anordnung.AnordnungsFenster(self)
+        self.anordnung.show()
+        self.anordnung.raise_()
+        self.anordnung.activateWindow()
+
     def closeEvent(self, e):
+        if self.anordnung is not None:
+            self.anordnung.beenden()
         self._vr_beenden()
         p = self.params()
         s = self.settings
@@ -1074,6 +1273,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
             s.setValue(k, p[k])
         s.setValue("lueftung", "true" if p["lueftung"] else "false")
         s.setValue("angeschnitten", "true" if p["angeschnitten"] else "false")
+        s.setValue("platine", json.dumps({**self._platine_params(), "an": self.pl_gruppe.isChecked()}))
         s.setValue("versatz_x", self.versatz[0])
         s.setValue("versatz_y", self.versatz[1])
         s.setValue("schritt", self.schritt.currentData())
