@@ -15,6 +15,10 @@ Bedienung mit den Controllern:
     X  Lochplatte ein/aus       Y  Verbinder + Abdeckung: ausbauen/einbauen (Verbinder drehen, dann herausziehen)
     Menü (links)  beenden
 Meldungen an die Oberfläche auf stdout: "@READY <Laufzeit>", "@ERROR <Text>".
+
+Mit --port <n> (aus der Anordnung gestartet) ist die Ansicht mit der Anordnung verbunden (vr_steuerung.py):
+Laser am rechten Controller (Trigger = klicken/ziehen) und Menü über der linken Hand – Teile wählen,
+verschieben, drehen, duplizieren, entfernen, neu anlegen und Kanäle auf die Platte zeichnen.
 """
 
 import argparse
@@ -27,6 +31,7 @@ import time
 import numpy as np
 
 import i18n
+import vr_menue
 from i18n import T
 
 BG = (40, 43, 50)
@@ -155,6 +160,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("npz")
     ap.add_argument("--lang", default="auto")
+    ap.add_argument("--port", type=int, default=0)       # mit der Anordnung verbunden (vr_steuerung.py)
     ap.add_argument("--runtime", default="", help=argparse.SUPPRESS)  # intern: Pfad zur Laufzeit-JSON
     a = ap.parse_args()
     i18n.set_language(a.lang)
@@ -171,9 +177,11 @@ def main():
             .format(e=e))
         return 1
     import xr
-    szene = Szene(a.npz)
     try:
-        VRApp(szene, runtime_name(a.runtime)).run()
+        if a.port:
+            VRAnordnung(AnordnungSzene(a.npz), runtime_name(a.runtime), a.port).run()
+        else:
+            VRApp(Szene(a.npz), runtime_name(a.runtime)).run()
     except (xr.FormFactorUnavailableError, xr.RuntimeUnavailableError, xr.RuntimeFailureError) as e:
         say(f"@NOHMD {type(e).__name__}")
         return NO_HMD
@@ -261,7 +269,7 @@ def run_with_runtimes(a):
         tried.append(name)
         # Ausgabe ausdrücklich weiterreichen: unter Windows erbt der Unterprozess die Pipe sonst nicht
         p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), a.npz, "--lang", i18n.LANG,
-                              "--runtime", rt],
+                              "--runtime", rt] + (["--port", str(a.port)] if a.port else []),
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                              errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         for line in p.stdout:
@@ -275,6 +283,9 @@ def run_with_runtimes(a):
 
 
 class VRApp:
+    fit_size = FIT_SIZE       # Anfangsgröße (Raumdiagonale in m)
+    schraeg = -25.0           # Anfangsdrehung um die Hochachse (Grad) für räumlichen Eindruck
+
     def __init__(self, szene, runtime="OpenXR"):
         self.d = szene
         m = szene.meta
@@ -460,6 +471,8 @@ class VRApp:
         self.a_stick = act("stick", A.VECTOR2F_INPUT)
         self.a_click = act("stick_click", A.BOOLEAN_INPUT)
         self.a_btn = {k: act("button_" + k, A.BOOLEAN_INPUT, False) for k in ("a", "b", "x", "y", "menu")}
+        self.a_aim = act("aim_pose", A.POSE_INPUT)            # Zeigerichtung (Laser)
+        self.a_trigger = act("trigger", A.FLOAT_INPUT)
 
         def suggest(profile, pairs):
             b = [xr.ActionSuggestedBinding(action=ac, binding=path(p)) for ac, p in pairs]
@@ -476,15 +489,20 @@ class VRApp:
                  (self.a_click, L + "thumbstick/click"), (self.a_click, R + "thumbstick/click"),
                  (self.a_btn["a"], R + "a/click"), (self.a_btn["b"], R + "b/click"),
                  (self.a_btn["x"], L + "x/click"), (self.a_btn["y"], L + "y/click"),
-                 (self.a_btn["menu"], L + "menu/click")]
+                 (self.a_btn["menu"], L + "menu/click"),
+                 (self.a_aim, L + "aim/pose"), (self.a_aim, R + "aim/pose"),
+                 (self.a_trigger, L + "trigger/value"), (self.a_trigger, R + "trigger/value")]
         suggest("/interaction_profiles/oculus/touch_controller", touch)
         suggest("/interaction_profiles/meta/touch_controller_plus", touch)
         suggest("/interaction_profiles/khr/simple_controller",
                 [(self.a_pose, L + "grip/pose"), (self.a_pose, R + "grip/pose"),
                  (self.a_grab, L + "select/click"), (self.a_grab, R + "select/click"),
-                 (self.a_btn["menu"], L + "menu/click")])
+                 (self.a_btn["menu"], L + "menu/click"),
+                 (self.a_aim, L + "aim/pose"), (self.a_aim, R + "aim/pose")])
         self.hand_spaces = [xr.create_action_space(ctx.session, xr.ActionSpaceCreateInfo(
             action=self.a_pose, subaction_path=p, pose_in_action_space=xr.Posef())) for p in self.hand_paths]
+        self.aim_spaces = [xr.create_action_space(ctx.session, xr.ActionSpaceCreateInfo(
+            action=self.a_aim, subaction_path=p, pose_in_action_space=xr.Posef())) for p in self.hand_paths]
 
     def _located(self, xr, space, t):
         loc = xr.locate_space(space, self.ctx.space, t)
@@ -610,18 +628,18 @@ class VRApp:
         """Teil vor den Betrachter stellen: Lochplatte senkrecht (Modell y oben), Vorderseite (Modell +z) zum
         Betrachter, leicht schräg gedreht für räumlichen Eindruck."""
         f, right, up = self._frame_axes()
-        s = REAL if self.real_size else FIT_SIZE / self.d.diam
+        s = REAL if self.real_size else self.fit_size / self.d.diam
         size = self.d.diam * s
         dist = max(0.55, size * 1.2)
         center = self.head[:3, 3] + f * dist - up * min(0.2, 0.15 + size * 0.1)
-        R = rot_axis(up, math.radians(-25)) @ np.stack([right, up, -f], axis=1)
+        R = rot_axis(up, math.radians(self.schraeg)) @ np.stack([right, up, -f], axis=1)
         self.W = mat_T(center) @ mat_L(R * s) @ mat_T(-self.d.center)
         self.placed = True
         self._start_grab()
 
     def toggle_real_size(self):
         self.real_size = not self.real_size
-        target = REAL if self.real_size else FIT_SIZE / self.d.diam
+        target = REAL if self.real_size else self.fit_size / self.d.diam
         self._transform(mat_L(np.eye(3) * (target / scale_of(self.W))))
         self._start_grab()
 
@@ -716,6 +734,12 @@ class VRApp:
         for i, line in enumerate(lines):
             dr.text((pad, y), line, font=bold if i == 0 else font, fill=(240, 242, 246, 255))
             y += lh
+        return self._bild_tex(GL, img)
+
+    def _bild_tex(self, GL, img):
+        """RGBA-Bild (Pillow) als Textur. Rückgabe (Textur, h/w, Breite in Pixeln)."""
+        from PIL import Image
+        width, h = img.size
         raw = img.transpose(Image.FLIP_TOP_BOTTOM).tobytes()
         tex = GL.glGenTextures(1)
         GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
@@ -943,6 +967,485 @@ class VRApp:
             tex = self._help_tex(GL)
             M = H @ mat_T((0, 0.075, 0.04)) @ mat_L(rot_axis((1, 0, 0), math.radians(-45)) * tex[2] * 0.00018)
             self._quad(GL, tex, M)
+
+
+# ------------------------------------------------------------------ Anordnung (verbunden mit anordnung.py)
+FARBE_WAHL = (115, 199, 255)       # ausgewähltes Teil
+DECKEL_WAHL = (255, 219, 115)
+FARBE_WARN = (230, 82, 71)         # Überlappung / Warnung
+ZEICHEN_FARBEN = {"kanal": (77, 140, 217), "winkel": (235, 160, 64), "t_stueck": (225, 120, 60),
+                  "kreuz": (200, 90, 150)}
+MENUE_BREITE = 0.28                # m – Menü über der linken Hand
+LASER_LANG = 1.5                   # m – Laser ins Leere
+
+
+class AnordnungSzene:
+    """Wie Szene, aber anfangs leer: Lochplatte, Teile und Zeichnung kommen über die Verbindung zur Anordnung."""
+
+    def __init__(self, npz):
+        with np.load(npz, allow_pickle=False) as z:
+            self.meta = json.loads(str(z["meta"]))
+        self.teile = {}
+        self.pts = np.zeros((0, 2))
+        self.box((0.0, 0.0, 560.0, 560.0))
+
+    def box(self, b):
+        x0, y0, x1, y1 = b
+        self.center = np.array([(x0 + x1) / 2, (y0 + y1) / 2, 15.0])
+        self.diam = float(math.hypot(x1 - x0, y1 - y0))
+
+
+class VRAnordnung(VRApp):
+    """VR-Ansicht der Anordnung mit Laser (rechte Hand, Trigger) und Menü über der linken Hand."""
+    fit_size = 0.9            # Lochplatte anfangs etwa 0,7 m breit
+    schraeg = 0.0             # gerade vor dem Betrachter – zum Arbeiten
+
+    def __init__(self, szene, runtime, port):
+        super().__init__(szene, runtime)
+        import socket
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.sock.setblocking(False)
+        self.puffer = b""
+        self.var = {}                         # Varianten-id -> Display-Listen + Verbinderlagen
+        self.szene_teile = []
+        self.app_menue = {}
+        self.zeichnung = None
+        self.platte = bool(szene.meta.get("platte", True))
+        self.sichtbar = dict(self.sichtbar)          # eigene Kopie: Deckel / Verbinder in VR ein- und ausblenden
+        self.seite = "bearbeiten"
+        self.neu = vr_menue.neu_standard()
+        self.zeichnen_an = False
+        self.radieren = False
+        self.meldung = ("", 0.0)
+        self.hover = None
+        self.menue_key = None
+        self.knoepfe = []
+        self.menue_px = (1, 1)
+        self.aim = [None, None]
+        self.trig = False
+        self.zug = None                       # gezogenes Teil
+        self.malen = False
+        self.zuletzt = None                   # zuletzt gesendeter Punkt beim Zeichnen / Ziehen
+        self.zeige = None
+        self.strahl = None                    # (Anfang, Ende, auf einem Knopf)
+        self.title = T("VR-Anordnung (Spiegel, linkes Auge)") + f"  ·  {runtime}"
+
+    # -------------------------------------------------------------- Verbindung
+    def _senden(self, d):
+        try:
+            self.sock.setblocking(True)
+            self.sock.sendall((json.dumps(d) + "\n").encode("utf-8"))
+        except OSError:
+            self.quit = True
+        finally:
+            try:
+                self.sock.setblocking(False)
+            except OSError:
+                pass
+
+    def _empfangen(self):
+        while True:
+            try:
+                data = self.sock.recv(1 << 16)
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError:
+                self.quit = True
+                return
+            if not data:                      # Anordnung geschlossen
+                self.quit = True
+                return
+            self.puffer += data
+        while b"\n" in self.puffer:
+            zeile, self.puffer = self.puffer.split(b"\n", 1)
+            try:
+                self._nachricht(json.loads(zeile.decode("utf-8")))
+            except Exception:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+
+    def _liste_weg(self, *namen):
+        for k in namen:
+            lst = self.lists.pop(k, None)
+            if lst is not None:
+                self.GL.glDeleteLists(lst, 1)
+
+    def _nachricht(self, m):
+        GL = self.GL
+        typ = m.get("typ")
+        if typ == "platte":
+            with np.load(m["datei"], allow_pickle=False) as z:
+                d = {k: z[k] for k in z.files}
+            self._liste_weg("platte", "platte_lines", "verbinder", "verbinder_lines")
+            v, t = d["platte_v"].astype(np.float64), d["platte_t"].astype(np.int64)
+            self.lists["platte"] = self._tri_list(GL, v[t], None)
+            v, t = d["verbinder_v"].astype(np.float64), d["verbinder_t"].astype(np.int64)
+            self.lists["verbinder"] = self._tri_list(GL, v[t], self._col(FARBEN["verbinder"]))
+            self.lists["verbinder_lines"] = self._line_list(GL, rand_kanten(v, t), self._col((30, 32, 38)))
+            self.d.teile["platte"] = None
+            self.d.box(m["box"])
+        elif typ == "variante":
+            with np.load(m["datei"], allow_pickle=False) as z:
+                d = {k: z[k] for k in z.files}
+            eintrag = {"pts": d["pts"].astype(np.float64)}
+            for k in ("u", "d", "a"):
+                v, t = d[k + "_v"].astype(np.float64), d[k + "_t"].astype(np.int64)
+                farbe = self._col(FARBEN["abdeckung"]) if k == "a" else None     # u/d: Farbe je Teil
+                eintrag[k] = self._tri_list(GL, v[t], farbe)
+                eintrag[k + "_lines"] = self._line_list(GL, rand_kanten(v, t), self._col((30, 32, 38)))
+            alt = self.var.pop(m["id"], None)
+            if alt:
+                for k, lst in alt.items():
+                    if k != "pts":
+                        GL.glDeleteLists(lst, 1)
+            self.var[m["id"]] = eintrag
+        elif typ == "szene":
+            self.szene_teile = m.get("teile", [])
+            self.app_menue = m.get("menue", {})
+        elif typ == "zeichnung":
+            self.zeichnung = m
+        elif typ == "meldung":
+            self.meldung = (m.get("text", ""), time.perf_counter() + 8.0)
+
+    # -------------------------------------------------------------- Eingaben
+    def _update(self, xr, t):
+        self._empfangen()
+        super()._update(xr, t)
+        if self.ctx.session_state != xr.SessionState.FOCUSED or not self.placed:
+            self.strahl = None
+            return
+        for h in (0, 1):
+            self.aim[h] = self._located(xr, self.aim_spaces[h], t)
+        v = xr.get_action_state_float(self.ctx.session, xr.ActionStateGetInfo(
+            action=self.a_trigger, subaction_path=self.hand_paths[1])).current_state
+        jetzt = v > (0.35 if self.trig else 0.6)            # Hysterese
+        druck, los = jetzt and not self.trig, self.trig and not jetzt
+        self.trig = jetzt
+        self._laser(druck, los)
+
+    def _ebene(self, o, d, z):
+        """Laser (Welt) mit der Ebene Z = z des Modells schneiden -> (Abstand in m, x, y in mm) oder None."""
+        Mi = np.linalg.inv(self.W)
+        om = Mi @ np.append(o, 1.0)
+        dm = Mi @ np.append(d, 0.0)
+        if abs(dm[2]) < 1e-12:
+            return None
+        s = (z - om[2]) / dm[2]
+        if s <= 0:
+            return None
+        p = om[:3] + s * dm[:3]
+        return s, float(p[0]), float(p[1])
+
+    def _teil_unter(self, o, d):
+        """Nächstes Teil unter dem Laser (Vorderseite oder Rückwand) -> (id, Abstand) oder (None, None)."""
+        best = (None, None)
+        for t in self.szene_teile:
+            for z in (t["tiefe"] + 2.0, 0.0):
+                h = self._ebene(o, d, z)
+                if h is None or (best[1] is not None and h[0] >= best[1]):
+                    continue
+                x, y = h[1] - t["x"], h[2] - t["y"]
+                if any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in t["rechteck"]):
+                    best = (t["id"], h[0])
+        return best
+
+    def _laser(self, druck, los):
+        R = self.aim[1]
+        if R is None:
+            self.strahl = None
+            if los:
+                self._loslassen()
+            return
+        o, d = R[:3, 3].copy(), -R[:3, 2]
+        d = d / np.linalg.norm(d)
+        menue = self._menue_treffer(o, d) if self.help and self.hands[0] is not None else None
+        ebene = self._ebene(o, d, 0.0)
+        teil_id, teil_ab = (None, None) if self.zeichnen_an else self._teil_unter(o, d)
+        auf_menue = menue is not None and (ebene is None or menue[0] < ebene[0]) and \
+            (teil_ab is None or menue[0] < teil_ab)
+        hover = menue[1] if auf_menue else None
+        if hover != self.hover:
+            self.hover = hover
+        if auf_menue:
+            ende = menue[0]
+        elif teil_ab is not None:
+            ende = teil_ab
+        elif ebene is not None:
+            ende = ebene[0]
+        else:
+            ende = LASER_LANG
+        self.strahl = (o, o + d * min(ende, 5.0), hover is not None)
+
+        if druck:
+            if auf_menue:
+                if hover:
+                    self._menue_aktion(hover)
+            elif self.zeichnen_an:
+                if ebene is not None:
+                    self.malen = True
+                    self.zuletzt = (ebene[1], ebene[2])
+                    self._senden({"cmd": "zeichnen", "art": "start", "x": ebene[1], "y": ebene[2],
+                                  "radieren": self.radieren})
+            else:
+                self._senden({"cmd": "waehlen", "id": teil_id})
+                t = next((t for t in self.szene_teile if t["id"] == teil_id), None)
+                if t is not None and ebene is not None:
+                    self.zug = {"id": teil_id, "start": (ebene[1], ebene[2]), "t0": (t["x"], t["y"])}
+                    self.zuletzt = None
+                    self._senden({"cmd": "ziehen_start", "id": teil_id})
+        elif self.trig and ebene is not None:
+            x, y = ebene[1], ebene[2]
+            if self.zug is not None:
+                nx = self.zug["t0"][0] + x - self.zug["start"][0]
+                ny = self.zug["t0"][1] + y - self.zug["start"][1]
+                if self.zuletzt is None or math.hypot(nx - self.zuletzt[0], ny - self.zuletzt[1]) > 0.5:
+                    self.zuletzt = (nx, ny)
+                    self._senden({"cmd": "ziehen", "id": self.zug["id"], "x": nx, "y": ny})
+            elif self.malen and math.hypot(x - self.zuletzt[0], y - self.zuletzt[1]) > 1.0:
+                self.zuletzt = (x, y)
+                self._senden({"cmd": "zeichnen", "art": "weiter", "x": x, "y": y, "radieren": self.radieren})
+        if los:
+            self._loslassen()
+        if self.zeichnen_an and not self.trig:             # Block unter dem Laser anzeigen
+            pos = (ebene[1], ebene[2]) if ebene is not None and not auf_menue else None
+            if (pos is None) != (self.zeige is None) or (pos and math.hypot(pos[0] - self.zeige[0],
+                                                                             pos[1] - self.zeige[1]) > 2.0):
+                self.zeige = pos
+                self._senden({"cmd": "zeichnen", "art": "zeige", "x": pos[0] if pos else None,
+                              "y": pos[1] if pos else None})
+
+    def _loslassen(self):
+        if self.zug is not None:
+            self._senden({"cmd": "abgelegt", "id": self.zug["id"]})
+            self.zug = None
+        if self.malen:
+            self._senden({"cmd": "zeichnen", "art": "ende"})
+            self.malen = False
+
+    # -------------------------------------------------------------- Menü
+    def _menue_zustand(self):
+        z = dict(self.app_menue)
+        s = scale_of(self.W) / REAL
+        text, bis = self.meldung
+        z.update(seite=self.seite, neu=self.neu, zeichnen_an=self.zeichnen_an, radieren=self.radieren,
+                 deckel_ab=self.deckel[1] > 0, ausgebaut=self.montage[1] > 0, platte=self.platte,
+                 deckel_an=self.sichtbar.get("deckel", True), verbinder_an=self.sichtbar.get("verbinder", True),
+                 echt=self.real_size,
+                 # Maßstab nur auf der Seite „Ansicht“ – sonst würde das Menü beim Skalieren ständig neu gezeichnet
+                 massstab=i18n.zahl(f"{s:.2f} : 1" if s >= 1 else f"1 : {1 / s:.2f}") if self.seite == "ansicht"
+                 else "",
+                 meldung=text if time.perf_counter() < bis else "")
+        return z
+
+    def _menue_tex(self):
+        z = self._menue_zustand()
+        key = json.dumps([z, self.hover], sort_keys=True, default=str)
+        if key != self.menue_key or "menue" not in self.tex:
+            img, self.knoepfe = vr_menue.zeichne(z, self.hover)
+            if "menue" in self.tex:
+                self.GL.glDeleteTextures([self.tex["menue"][0]])
+            self.tex["menue"] = self._bild_tex(self.GL, img)
+            self.menue_px = img.size
+            self.menue_key = key
+        return self.tex["menue"]
+
+    def _menue_M(self, tex):
+        """Menü über der linken Hand, immer zum Kopf gedreht (gut lesbar, egal wie die Hand gehalten wird)."""
+        H = self.hands[0]
+        h = MENUE_BREITE * tex[1]
+        mitte = H[:3, 3] + np.array([0.0, 0.06 + h / 2, 0.0])
+        z = self.head[:3, 3] - mitte
+        z /= max(np.linalg.norm(z), 1e-6)
+        x = np.cross([0.0, 1.0, 0.0], z)
+        if np.linalg.norm(x) < 1e-3:
+            x = np.array([1.0, 0.0, 0.0])
+        x /= np.linalg.norm(x)
+        y = np.cross(z, x)
+        M = np.eye(4)
+        M[:3, :3] = np.stack([x, y, z], axis=1) * MENUE_BREITE
+        M[:3, 3] = mitte
+        return M
+
+    def _menue_treffer(self, o, d):
+        """Laser auf dem Menü? -> (Abstand, Aktion oder None) oder None."""
+        if "menue" not in self.tex:
+            return None
+        tex = self.tex["menue"]
+        Mi = np.linalg.inv(self._menue_M(tex))
+        om = Mi @ np.append(o, 1.0)
+        dm = Mi @ np.append(d, 0.0)
+        if abs(dm[2]) < 1e-12:
+            return None
+        s = -om[2] / dm[2]
+        if s <= 0:
+            return None
+        lx, ly = om[0] + s * dm[0], om[1] + s * dm[1]
+        if abs(lx) > 0.5 or abs(ly) > 0.5 * tex[1]:
+            return None
+        px = (lx + 0.5) * self.menue_px[0]
+        py = (0.5 - ly / tex[1]) * self.menue_px[1]
+        aktion = next((a for (x0, y0, x1, y1), a in self.knoepfe if x0 <= px <= x1 and y0 <= py <= y1), None)
+        return s, aktion
+
+    def _menue_aktion(self, aktion):
+        teil = aktion.split(":")
+        art = teil[0]
+        if art == "seite":
+            self.seite = teil[1]
+        elif art == "app":
+            self._senden({"cmd": "aktion", "name": teil[1]})
+        elif art == "neu":
+            if teil[1] == "setzen":
+                self._senden({"cmd": "neu", "params": vr_menue.neu_params(self.neu)})
+                self.seite = "bearbeiten"
+            else:
+                self.neu = vr_menue.neu_aendern(self.neu, teil[1], int(teil[2]))
+        elif art == "zeichnen":
+            n = teil[1]
+            if n == "an":
+                self.zeichnen_an = not self.zeichnen_an
+                if not self.zeichnen_an:
+                    self.zeige = None
+                    self._senden({"cmd": "zeichnen", "art": "zeige", "x": None, "y": None})
+            elif n in ("malen", "radieren"):
+                self.radieren = n == "radieren"
+            elif n == "breite":
+                self._senden({"cmd": "zeichnen_aktion", "name": f"breite:{teil[2]}"})
+            else:
+                self._senden({"cmd": "zeichnen_aktion", "name": n})
+        elif art == "ansicht":
+            n = teil[1]
+            if n == "deckel":
+                self.deckel[1] = 0.0 if self.deckel[1] > 0 else DECKEL_AB
+            elif n == "verbinder":
+                self.montage[1] = 0.0 if self.montage[1] > 0 else 1.0
+            elif n == "platte":
+                self.platte = not self.platte
+            elif n == "zeige_deckel":
+                self.sichtbar["deckel"] = not self.sichtbar.get("deckel", True)
+            elif n == "zeige_verbinder":                  # Verbinder samt Verriegelung (wie am Bildschirm)
+                an = not self.sichtbar.get("verbinder", True)
+                self.sichtbar["verbinder"] = self.sichtbar["abdeckung"] = an
+            elif n == "echt":
+                self.toggle_real_size()
+            elif n == "reset":
+                self.real_size = False
+                self.reset()
+            elif n == "beenden":
+                self.quit = True
+
+    # -------------------------------------------------------------- Zeichnen (OpenGL)
+    def _kanten(self, GL, lst):
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glLineWidth(1.0)
+        GL.glCallList(lst)
+        GL.glEnable(GL.GL_LIGHTING)
+
+    def _draw_model(self, GL):
+        sb = self.sichtbar
+        GL.glPushMatrix()
+        self._mult(GL, self.W)
+        winkel, hub = anim_verbinder(self.montage[0])
+        R = mat_L(rot_axis((0, 0, 1), math.radians(winkel)))
+        for t in self.szene_teile:
+            v = self.var.get(t["v"])
+            if v is None:
+                continue
+            GL.glPushMatrix()
+            self._mult(GL, mat_T((t["x"], t["y"], 0.0)))
+            farbe = FARBE_WAHL if t["gewaehlt"] else FARBE_WARN if t["warn"] else FARBEN["unterteil"]
+            GL.glColor3f(*self._col(farbe))
+            GL.glCallList(v["u"])
+            self._kanten(GL, v["u_lines"])
+            if sb.get("deckel", True):
+                GL.glPushMatrix()
+                self._mult(GL, mat_T((0, 0, self.deckel[0])))
+                GL.glColor3f(*self._col(DECKEL_WAHL if t["gewaehlt"] else FARBEN["deckel"]))
+                GL.glCallList(v["d"])
+                self._kanten(GL, v["d_lines"])
+                GL.glPopMatrix()
+            if sb.get("abdeckung", True):
+                GL.glPushMatrix()
+                self._mult(GL, mat_T((0, 0, ABD_AB * self.montage[0])))
+                GL.glCallList(v["a"])
+                self._kanten(GL, v["a_lines"])
+                GL.glPopMatrix()
+            if sb.get("verbinder", True) and "verbinder" in self.lists:
+                for x, y in v["pts"]:
+                    self._teil(GL, "verbinder", mat_T((x, y, hub)) @ R)
+            GL.glPopMatrix()
+        if self.platte and "platte" in self.lists:
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+            GL.glDepthMask(GL.GL_FALSE)
+            c = self._col(FARBEN["platte"])
+            GL.glColor4f(c[0], c[1], c[2], 0.55)
+            GL.glCallList(self.lists["platte"])
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDisable(GL.GL_BLEND)
+        self._draw_zeichnung(GL)                     # nach der Platte, sonst überdeckt sie die Vorschau
+        GL.glPopMatrix()
+
+    def _draw_zeichnung(self, GL):
+        """Vorschau des gezeichneten Kanals flach vor der Platte (Farben wie im Zeichenfenster)."""
+        zg = self.zeichnung
+        if not zg or not self.zeichnen_an and not zg.get("teile"):
+            return
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+        GL.glDepthMask(GL.GL_FALSE)
+        z = 1.0
+        for t in zg.get("teile", []):
+            c = self._col((230, 80, 70) if t["rot"] else ZEICHEN_FARBEN.get(t["art"], (120, 120, 120)))
+            GL.glColor4f(c[0], c[1], c[2], 0.75)
+            GL.glBegin(GL.GL_QUADS)
+            for x0, y0, x1, y1 in t["form"]:
+                for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+                    GL.glVertex3f(x, y, z)
+            GL.glEnd()
+        pk = zg.get("punkte") or []
+        if pk:
+            c = self._col((30, 30, 35))
+            GL.glColor4f(c[0], c[1], c[2], 0.8)
+            GL.glPointSize(5.0)
+            GL.glBegin(GL.GL_POINTS)
+            for x, y in pk:
+                GL.glVertex3f(x, y, z + 0.5)
+            GL.glEnd()
+        if zg.get("maus") and self.zeichnen_an:
+            x0, y0, x1, y1 = zg["maus"]
+            c = self._col((240, 170, 70) if self.radieren else (40, 120, 220))
+            GL.glColor4f(c[0], c[1], c[2], 1.0)
+            GL.glLineWidth(3.0)
+            GL.glBegin(GL.GL_LINE_LOOP)
+            for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+                GL.glVertex3f(x, y, z + 1.0)
+            GL.glEnd()
+        GL.glDepthMask(GL.GL_TRUE)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glEnable(GL.GL_LIGHTING)
+
+    def _draw_labels(self, GL):
+        if self.strahl is not None:
+            a, b, auf_knopf = self.strahl
+            GL.glDisable(GL.GL_LIGHTING)
+            GL.glColor3f(*self._col((240, 170, 70) if auf_knopf else (110, 185, 255)))
+            GL.glLineWidth(3.0)
+            GL.glBegin(GL.GL_LINES)
+            GL.glVertex3f(*a)
+            GL.glVertex3f(*b)
+            GL.glEnd()
+            GL.glPointSize(12.0)
+            GL.glBegin(GL.GL_POINTS)
+            GL.glVertex3f(*b)
+            GL.glEnd()
+            GL.glEnable(GL.GL_LIGHTING)
+        if self.help and self.hands[0] is not None:
+            tex = self._menue_tex()
+            GL.glDisable(GL.GL_DEPTH_TEST)            # Menü immer vorne
+            self._quad(GL, tex, self._menue_M(tex))
+            GL.glEnable(GL.GL_DEPTH_TEST)
 
 
 if __name__ == "__main__":

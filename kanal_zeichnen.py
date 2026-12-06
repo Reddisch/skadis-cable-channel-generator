@@ -341,6 +341,16 @@ def zerlegen(zellen, breite, laenge_max=10, schritt=2, platte=None, abzweig_max=
     return teile, konflikte
 
 
+def anker_mm(x, y, sp, ze, B, s):
+    """Mittellinien-Punkt, dessen Block (B × B halbe Felder) dem Punkt (x, y) in mm am nächsten liegt – bei
+    s = 2 nur auf ganzen Spalten/Zeilen; bleibt auf der Platte (sp × ze Felder)."""
+    i = s * round((x / E - B / 2) / s)
+    unten = s * round((y / E - B / 2) / s)
+    i = min(max(i, 0), 2 * sp - B)
+    unten = min(max(unten, 0), 2 * ze - B)
+    return int(i), int(unten + B - 1)
+
+
 def linie(a, b):
     """Punkte von a nach b (4er-Nachbarschaft: erst waagerecht, dann senkrecht)."""
     (x0, y0), (x1, y1) = a, b
@@ -415,16 +425,10 @@ class Flaeche(QtWidgets.QWidget):
         """Mittellinien-Punkt, dessen Block (Breite × Breite) der Mausposition am nächsten liegt – im Ganz-Modus
         nur auf ganzen Spalten/Zeilen."""
         sp, ze = self.platte()
-        B = 2 * self.f.breite.value()
-        s = self.f.schritt()
         r = self.form()[1]
-        x = ((pos.x() - self.RAND) / self.zoom - r) / E
-        y = 2 * ze - ((pos.y() - self.RAND) / self.zoom - r) / E
-        i = s * round((x - B / 2) / s)
-        unten = s * round((y - B / 2) / s)
-        i = min(max(i, 0), 2 * sp - B)
-        unten = min(max(unten, 0), 2 * ze - B)
-        return int(i), int(unten + B - 1)
+        x = (pos.x() - self.RAND) / self.zoom - r
+        y = ze * RASTER + r - (pos.y() - self.RAND) / self.zoom
+        return anker_mm(x, y, sp, ze, 2 * self.f.breite.value(), self.f.schritt())
 
     # ---- Maus ----
     def mousePressEvent(self, e):
@@ -798,6 +802,9 @@ class ZeichenFenster(QtWidgets.QMainWindow):
         self.info.setText(text)
         self.uebernehmen_knopf.setEnabled(bool(self.teile) and not self.konflikte)
         self.flaeche.update()
+        planen = getattr(self.a, "vr_planen", None)          # VR-Ansicht auf den neuen Stand bringen
+        if planen is not None:
+            planen()
 
     def uebernehmen(self):
         if not self.teile or self.konflikte:

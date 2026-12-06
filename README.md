@@ -97,7 +97,7 @@ shows the round caps of the IKEA mounting (four hole positions near the corners)
 - **Save/load** as `.json`. The last arrangement is remembered when closing.
 - **Parts list** (also as CSV), **all parts as STEP** (each variant once, plus connector and lock) and
   **arrangement as STEP** (one assembly in mounted position, optionally with the pegboard).
-- **VR view** of the whole arrangement.
+- **VR view** of the whole arrangement – with laser and hand menu everything can be edited there (see below).
 
 Each part is calculated once in the background and cached as a triangle mesh
 (`%LOCALAPPDATA%\SkadisGenerator\netzcache`). Moving parts afterwards costs no computing time, and saved
@@ -132,19 +132,32 @@ The button **"Draw channel …"** opens a top view of the pegboard (same size as
 
 The button **"View in VR headset"** shows the current preview in a VR headset (OpenXR, e.g. Quest 3 via
 Virtual Desktop or SteamVR). If SteamVR is running it is used, otherwise the OpenXR runtime active in
-Windows. The current state is taken over; start again after changes. Quit: left menu button, close the
-mirror window or press the button again.
+Windows. Quit: left menu button, "Quit VR" in the menu, close the mirror window or press the button again.
+
+Started from the **arrangement**, the VR view is connected to the window: everything changed in VR also
+changes on the screen (and vice versa).
+
+- **Laser** on the right controller, **trigger** = click. Clicking a part selects it, holding drags it
+  across the board (snaps like with the mouse).
+- **Menu above the left hand** (press left stick: off/on), large text, four pages:
+  - **Edit:** step whole/half, ◀ ▲ ▼ ▶ move, rotate 90°, duplicate, remove, undo.
+  - **New:** set type, direction, width, length or branches and depth, "Put on the board".
+  - **Draw:** draw a channel with the laser directly on the board (paint/erase, width, grid), preview in
+    the colours of the drawing window, "Put on the pegboard".
+  - **View:** lift lids, remove connectors; show/hide lids, connectors and pegboard separately; wall mount,
+    real size, reset, quit.
 
 | Controller | Function |
 |---|---|
 | Grip | grab: rotate and move (both grips: also scale) |
 | Right stick ↑↓ / press | size / real size 1:1 |
-| Left stick ←→ / press | rotate around the vertical axis / help on/off |
+| Left stick ←→ / press | rotate around the vertical axis / help or menu on/off |
 | A | lid off / on (animated) |
 | B | reset |
 | X | pegboard on / off |
 | Y | remove / insert connectors + covers (connectors first turn 90°, then pull out) |
 | Menu (left) | quit |
+| Right trigger | (arrangement) click in the menu, select and drag parts, draw |
 
 ## Command line
 
@@ -232,6 +245,8 @@ Fine dimensions (snap bead, tongue thickness, clearance, slot tolerance) are at 
 | `anordnung.py` | Arrangement on the pegboard (main window) |
 | `kanal_zeichnen.py` | Draw a channel route on the grid and split it into parts |
 | `vr_ansicht.py` | VR view (OpenXR via pyopenxr), separate process |
+| `vr_menue.py` | Hand menu of the VR arrangement (Pillow) |
+| `vr_steuerung.py` | Connection arrangement ↔ VR view (TCP on 127.0.0.1 only) |
 | `i18n.py` | Translations German / English |
 
 ## License

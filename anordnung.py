@@ -740,6 +740,12 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             self.vtk.GetRenderWindow().Render()
         if self.zeichner is not None and self.zeichner.isVisible():
             self.zeichner.flaeche.update()        # graue Umrisse der vorhandenen Teile
+        self.vr_planen()
+
+    def vr_planen(self):
+        """Läuft die VR-Ansicht, bekommt sie demnächst den neuen Stand."""
+        if getattr(self, "vr_steuerung", None) is not None:
+            self.vr_steuerung.planen()
 
     # ---------------- Teile verwalten ----------------
     def hinzufuegen(self, params):
@@ -965,7 +971,9 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
                     self.teile.remove(t)
                     if self.gewaehlt is t:
                         self.gewaehlt = None
-                if weg:
+                if weg and getattr(self, "vr_steuerung", None) is not None and self.vr_steuerung.sock is not None:
+                    self.vr_steuerung.meldung(T("Teil kann nicht erzeugt werden") + ": " + daten["fehler"])
+                elif weg:
                     QtWidgets.QMessageBox.warning(self, T("Teil kann nicht erzeugt werden"), daten["fehler"])
             else:
                 self.basis[pkey] = daten["pts"][0]
@@ -1416,52 +1424,28 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
 
     # ---------------- VR ----------------
     def vr_umschalten(self):
+        """VR-Ansicht der Anordnung starten/beenden. Sie ist mit dem Fenster verbunden (vr_steuerung.py): Teile
+        lassen sich in VR wählen, verschieben, drehen, neu anlegen und zeichnen."""
         if self.vr is not None and self.vr.state() != QtCore.QProcess.NotRunning:
             self._vr_beenden()
             return
-        if not self._bereit():
-            return
-        teile = [t for t in self.teile if not t.fehler and t.variante is not None
-                 and "fehler" not in self.varianten[t.variante]]
-        if not teile:
-            return
-        netze = {"unterteil": [], "deckel": [], "abdeckung": []}
-        pts = []
-        for t in teile:
-            d = self.varianten[t.variante]
-            off = np.array([t.x, t.y, 0.0])
-            for teil, key in (("unterteil", "netz_u"), ("deckel", "netz_d"), ("abdeckung", "netz_a")):
-                netze[teil].append((d[key][0] + off, d[key][1]))
-            pts += [(x + t.x, y + t.y) for x, y in d["pts"]]
-        daten = {}
-        for teil, liste in netze.items():
-            vs, ts, n = [], [], 0
-            for v, tr in liste:
-                vs.append(v)
-                ts.append(tr + n)
-                n += len(v)
-            daten[teil + "_v"] = np.vstack(vs).astype(np.float32)
-            daten[teil + "_t"] = np.vstack(ts).astype(np.int32)
-        platte = teile[0].params["platte"]
-        with skadis.CAD_LOCK:
-            vv, vt = gui.netz(skadis.verbinder([(0.0, 0.0)], platte))
-        daten["verbinder_v"], daten["verbinder_t"] = vv.astype(np.float32), vt.astype(np.int32)
-        daten["platte_v"] = self.platten_daten[0].astype(np.float32)
-        daten["platte_t"] = self.platten_daten[1].astype(np.int32)
-        daten["pts"] = np.array(pts, dtype=np.float64).reshape(-1, 2)
-        meta = dict(name="anordnung", titel=T("Skadis-Anordnung"),
-                    info=T("{t} Teile  ·  {n} Verbinder").format(t=len(teile), n=len(pts)),
-                    deckel_z=0.0, ausbau=0.0, platte=self.zeige_platte.isChecked(),
+        import vr_steuerung
+        if getattr(self, "vr_steuerung", None) is not None:
+            self.vr_steuerung.beenden()
+        self.vr_steuerung = vr_steuerung.VRSteuerung(self)
+        meta = dict(name="anordnung", titel=T("Skadis-Anordnung"), platte=self.zeige_platte.isChecked(),
+                    deckel_z=0.0, ausbau=0.0,
                     sichtbar=dict(deckel=self.zeige_deckel.isChecked(), verbinder=self.zeige_verbinder.isChecked(),
                                   abdeckung=self.zeige_verbinder.isChecked()))
         pfad = os.path.join(tempfile.gettempdir(), "skadis_vr_anordnung.npz")
-        np.savez_compressed(pfad, meta=np.array(json.dumps(meta)), **daten)
+        np.savez_compressed(pfad, meta=np.array(json.dumps(meta)))
         self.vr = QtCore.QProcess(self)
         self.vr.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         self.vr.readyReadStandardOutput.connect(self._vr_ausgabe)
         self.vr.finished.connect(self._vr_ende)
         self.vr_meldung = ""
-        self.vr.start(gui.sys.executable, ["-u", os.path.join(gui.HIER, "vr_ansicht.py"), pfad, "--lang", i18n.LANG])
+        self.vr.start(gui.sys.executable, ["-u", os.path.join(gui.HIER, "vr_ansicht.py"), pfad, "--lang", i18n.LANG,
+                                           "--port", str(self.vr_steuerung.port)])
         self.vr_knopf.setText(T("VR-Ansicht beenden"))
         self.statusBar().showMessage(T("VR-Ansicht startet … (Brille aufsetzen)"))
 
@@ -1475,6 +1459,9 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
                 self.vr_meldung = zeile[6:].strip()
 
     def _vr_ende(self, *_):
+        if getattr(self, "vr_steuerung", None) is not None:
+            self.vr_steuerung.beenden()
+            self.vr_steuerung = None
         self.vr_knopf.setText(T("In VR-Brille ansehen"))
         if self.vr_meldung:
             QtWidgets.QMessageBox.warning(self, T("VR-Ansicht"), self.vr_meldung)

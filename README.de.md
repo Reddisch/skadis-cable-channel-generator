@@ -99,7 +99,7 @@ darauf liegen, werden markiert.
 - **Speichern/Laden** als `.json`. Die letzte Anordnung wird beim Schließen gemerkt.
 - **Stückliste** (auch als CSV), **alle Teile als STEP** (jede Variante einmal, dazu Verbinder und
   Verriegelung) und **Anordnung als STEP** (eine Baugruppe in Einbaulage, wahlweise mit Lochplatte).
-- **VR-Ansicht** der ganzen Anordnung.
+- **VR-Ansicht** der ganzen Anordnung – mit Laser und Handmenü lässt sich dort alles bearbeiten (siehe unten).
 
 Jedes Teil wird einmal im Hintergrund berechnet und als Dreiecksnetz zwischengespeichert
 (`%LOCALAPPDATA%\SkadisGenerator\netzcache`). Verschieben kostet danach keine Rechenzeit, und gespeicherte
@@ -134,19 +134,33 @@ Knopf **„Kanal zeichnen …“** öffnet eine Draufsicht der Lochplatte (gleic
 
 Knopf **„In VR-Brille ansehen“** zeigt die aktuelle Vorschau in einer VR-Brille (OpenXR, z. B. Quest 3
 über Virtual Desktop oder SteamVR). Läuft SteamVR, wird SteamVR verwendet, sonst die in Windows aktive
-OpenXR-Laufzeit. Übernommen wird der momentane Stand; nach Änderungen erneut starten. Beenden: Menütaste
-links, Spiegelfenster schließen oder den Knopf noch einmal drücken.
+OpenXR-Laufzeit. Beenden: Menütaste links, „VR beenden“ im Menü, Spiegelfenster schließen oder den Knopf
+noch einmal drücken.
+
+Aus der **Anordnung** gestartet, ist die VR-Ansicht mit dem Fenster verbunden: Alles, was in VR geändert
+wird, ändert sich auch am Bildschirm (und umgekehrt).
+
+- **Laser** am rechten Controller, **Trigger** = klicken. Teil anklicken wählt es, gedrückt halten zieht es
+  über die Platte (rastet ein wie mit der Maus).
+- **Menü über der linken Hand** (Stick links drücken: aus/ein), große Schrift, vier Seiten:
+  - **Bearbeiten:** Schritt ganz/halb, ◀ ▲ ▼ ▶ verschieben, 90° drehen, duplizieren, entfernen, rückgängig.
+  - **Neu:** Art, Richtung, Breite, Länge bzw. Abgänge und Tiefe einstellen, „Auf die Platte setzen“.
+  - **Zeichnen:** Kanal mit dem Laser direkt auf die Platte zeichnen (Malen/Radieren, Breite, Raster),
+    Vorschau in den Farben des Zeichenfensters, „Auf die Lochplatte übernehmen“.
+  - **Ansicht:** Deckel abheben, Verbinder ausbauen; Deckel, Verbinder und Lochplatte getrennt ein-/ausblenden;
+    Wandbefestigung, Originalgröße, zurücksetzen, beenden.
 
 | Controller | Funktion |
 |---|---|
 | Greiftaste | greifen: drehen und verschieben (beide Greiftasten: zusätzlich vergrößern/verkleinern) |
 | Stick rechts ↑↓ / drücken | Größe / Originalgröße 1:1 |
-| Stick links ←→ / drücken | um die Hochachse drehen / Hilfe an/aus |
+| Stick links ←→ / drücken | um die Hochachse drehen / Hilfe bzw. Menü an/aus |
 | A | Deckel ab / auf (animiert) |
 | B | zurücksetzen |
 | X | Lochplatte ein / aus |
 | Y | Verbinder + Abdeckung aus- / einbauen (Verbinder erst 90° drehen, dann herausziehen) |
 | Menü (links) | beenden |
+| Trigger rechts | (Anordnung) im Menü klicken, Teil wählen und ziehen, zeichnen |
 
 ## Kommandozeile
 
@@ -231,6 +245,8 @@ Feinmaße (Rastwulst, Zungendicke, Spiel, Langloch-Toleranz) stehen oben in `ska
 | `anordnung.py` | Anordnung auf der Lochplatte (Hauptfenster) |
 | `kanal_zeichnen.py` | Kanalverlauf am Raster zeichnen und in Teile zerlegen |
 | `vr_ansicht.py` | VR-Ansicht (OpenXR über pyopenxr), eigener Prozess |
+| `vr_menue.py` | Handmenü der VR-Anordnung (Pillow) |
+| `vr_steuerung.py` | Verbindung Anordnung ↔ VR-Ansicht (TCP nur auf 127.0.0.1) |
 | `i18n.py` | Übersetzungen Deutsch / Englisch |
 
 ## Lizenz
