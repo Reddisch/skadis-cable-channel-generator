@@ -251,12 +251,67 @@ EN = {
         "No room for a connector in this position on the board – change the shift or increase height or columns.",
 
     # --- Anordnung auf der Lochplatte (anordnung.py) ----------------------------------------------
-    "Auf Skadis-Board anordnen …": "Arrange on Skadis board …",
-    "Eigenes Fenster mit einer Skadis-Lochplatte (Größe wählbar), auf der die erzeugten Teile\nzusammengesetzt werden – "
-    "Stückliste, STEP-Export und VR-Ansicht der Anordnung.":
-        "Separate window with a Skadis pegboard (selectable size) on which the generated parts\ncan be put together – "
-        "parts list, STEP export and VR view of the arrangement.",
     "Skadis-Anordnung": "Skadis arrangement",
+    "Teil einstellen …": "Set up part …",
+    "Öffnet den Teil-Editor: Kanal, Abzweig oder Gehäuse genau einstellen, ansehen, als STEP exportieren\nund mit "
+    "„Zur Anordnung hinzufügen“ auf die Platte setzen.":
+        "Opens the part editor: set up a channel, junction or enclosure in detail, view it, export it as STEP\nand "
+        "put it on the board with “Add to arrangement”.",
+    "Kanal zeichnen …": "Draw channel …",
+    "Öffnet ein Fenster mit der Lochplatte, auf der die Form eines Kabelkanals am Raster zusammengeklickt wird.\n"
+    "Daraus werden Kanäle, Winkel, T-Stücke und Kreuzungen.":
+        "Opens a window with the pegboard on which the shape of a cable channel is clicked together on the grid.\n"
+        "It is turned into channels, elbows, T-pieces and crosses.",
+    "Teil hinzugefügt – es wird berechnet und auf einen freien Platz gesetzt.":
+        "Part added – it is being calculated and placed on a free spot.",
+    "{n} Teile aus der Zeichnung übernommen.": "{n} parts taken over from the drawing.",
+    "Teil-Editor": "Part editor",
+    "Zur Anordnung hinzufügen": "Add to arrangement",
+    "Setzt das eingestellte Teil auf einen freien Platz der Lochplatte im Hauptfenster.":
+        "Puts the part set up here on a free spot of the pegboard in the main window.",
+    "Zur Anordnung hinzugefügt": "Added to arrangement",
+    # --- Kanal zeichnen (kanal_zeichnen.py)
+    "Kabelkanal am Skadis-Raster zeichnen": "Draw cable channel on the Skadis grid",
+    "Kanal": "Channel",
+    "Breite des Kanals in Rasterfeldern (je 20 mm) – senkrecht und waagerecht gleich":
+        "Width of the channel in grid cells (20 mm each) – the same vertically and horizontally",
+    "Druckbett": "Print bed",
+    "Drucker:": "Printer:",
+    "Druckbett des 3D-Druckers: Daraus wird berechnet, wie groß ein Teil werden darf.\nLängere gerade Stücke werden "
+    "in gleich lange Teile geteilt, Abgänge von Winkeln, T-Stücken und Kreuzungen entsprechend gekürzt.":
+        "Print bed of the 3D printer: used to work out how large a part may be.\nLonger straight pieces are split "
+        "into parts of equal length, branches of elbows, T-pieces and crosses are shortened accordingly.",
+    "Teile auch schräg aufs Druckbett legen": "Parts may also lie diagonally on the print bed",
+    "Lange gerade Stücke dürfen diagonal auf dem Druckbett liegen – sie können dann deutlich länger werden.":
+        "Long straight pieces may lie diagonally on the print bed – they can then be considerably longer.",
+    "Gerade Stücke bis {g} Felder ({mm} mm), Winkel/T-Stücke/Kreuzungen bis {a} × {a} Felder":
+        "Straight pieces up to {g} cells ({mm} mm), elbows/T-pieces/crosses up to {a} × {a} cells",
+    "Rückgängig": "Undo",
+    "Leeren": "Clear",
+    "Auf die Lochplatte übernehmen": "Put on the pegboard",
+    "Setzt die Teile an genau diese Stelle der Anordnung. Die Zeichnung wird danach geleert (Rückgängig holt sie "
+    "zurück).":
+        "Puts the parts at exactly this spot of the arrangement. The drawing is cleared afterwards (Undo brings it "
+        "back).",
+    "<b>Bedienung</b><br>Links klicken / ziehen: Kanal zeichnen<br>Rechts klicken / ziehen: radieren<br>Umschalt + "
+    "Klick: gerade Linie vom letzten Punkt<br>Strg + Mausrad: zoomen<br><br>Grau: Teile, die schon auf der Platte "
+    "liegen. Rot: Teile überlappen sich oder sind zu kurz.":
+        "<b>Controls</b><br>Left click / drag: draw channel<br>Right click / drag: erase<br>Shift + click: straight "
+        "line from the last point<br>Ctrl + mouse wheel: zoom<br><br>Grey: parts already on the board. Red: parts "
+        "overlap or are too short.",
+    "Noch nichts gezeichnet.": "Nothing drawn yet.",
+    "{n} Teile": "{n} parts",
+    "Rot markierte Teile überlappen sich oder passen so nicht: gerade Stücke brauchen Platz für einen Verbinder "
+    "(senkrecht etwa 3, waagerecht 2 Felder) und sind ganze Felder lang – Linien weiter auseinander, länger oder um "
+    "ein halbes Feld anders zeichnen.":
+        "Parts marked red overlap or do not work like this: straight pieces need room for a connector (about 3 cells "
+        "vertically, 2 horizontally) and are whole cells long – draw the lines further apart, longer or shifted by "
+        "half a cell.",
+    "Raster:": "Grid:",
+    "Zeichenraster: Der Kanal kann auch um halbe Spalten/Zeilen versetzt liegen, Abgänge von Abzweigen können halbe "
+    "Felder lang sein.\nGerade Stücke bleiben ganze Felder lang.":
+        "Drawing grid: the channel can also be shifted by half columns/rows, branches of junctions can be half cells "
+        "long.\nStraight pieces stay whole cells long.",
     "Teil anklicken und ziehen · Pfeiltasten verschieben · Entf entfernen · Strg+D duplizieren":
         "Click and drag a part · arrow keys move · Del removes · Ctrl+D duplicates",
     "Lochplatte": "Pegboard",
@@ -268,7 +323,6 @@ EN = {
     "eigene Größe": "custom size",
     "{b} × {h} mm, {n} Löcher": "{b} × {h} mm, {n} holes",
     "Teile": "Parts",
-    "Aktuelles Teil aus dem Hauptfenster hinzufügen": "Add current part from the main window",
     "(Pfeiltasten in der Ansicht)": "(arrow keys in the view)",
     "Einrasten beim Ziehen und Schrittweite der Pfeiltasten": "Snapping while dragging and step of the arrow keys",
     "Duplizieren": "Duplicate",
@@ -290,13 +344,20 @@ EN = {
     "(gezählt von oben links)": "(counted from top left)",
     "wird berechnet …": "being calculated …",
     "Kein Teil gewählt.": "No part selected.",
-    "Noch keine Teile – im Hauptfenster ein Teil einstellen und „Aktuelles Teil hinzufügen“ drücken.":
-        "No parts yet – set up a part in the main window and press “Add current part”.",
+    "Noch keine Teile – „Teil einstellen …“ öffnet den Teil-Editor, „Kanal zeichnen …“ das Zeichenfenster.":
+        "No parts yet – “Set up part …” opens the part editor, “Draw channel …” the drawing window.",
     "Lochlage: ": "Slot position: ",
     "{n} Verbinder": "{n} connectors",
     "ragt über die Lochplatte": "sticks out over the pegboard",
     "überlappt mit Teil {n}": "overlaps with part {n}",
     "{n} Verbinder ohne Loch in der Platte": "{n} connectors without a hole in the board",
+    "liegt auf einer Wandbefestigung": "sits on a wall mount",
+    "Wandbefestigung in den Ecklöchern": "Wall mount in the corner holes",
+    "Zeigt die runden Kappen der IKEA-Wandbefestigung, die auf vier Lochpositionen nahe den Ecken sitzen.\nTeile, "
+    "die darauf liegen, werden markiert. Nur bei den IKEA-Größen.":
+        "Shows the round caps of the IKEA wall mount that sit on four hole positions near the corners.\nParts lying "
+        "on them are marked. Only for the IKEA sizes.",
+    "Teile liegen auf einer Wandbefestigung.": "Parts sit on a wall mount.",
     "Teil kann nicht erzeugt werden": "Part cannot be generated",
     "Keine Skadis-Anordnung": "Not a Skadis arrangement",
     "Anordnung speichern": "Save arrangement",

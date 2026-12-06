@@ -24,6 +24,8 @@ for the IKEA SKÅDIS pegboard. Output is **STEP** (base and lid, already in prin
 - Lid with flexible snap tongues (chamfer at the root against breaking)
 - Mounting with a twist connector and lock, both also exportable as STEP
 - Arrange parts on a Skadis pegboard (selectable size), with parts list and STEP export
+- Click a cable channel route together on the Skadis grid – it is turned into channels, elbows,
+  T-pieces and crosses automatically
 - Interface in English and German (menu "Language / Sprache")
 
 Not affiliated with IKEA. SKÅDIS is a trademark of Inter IKEA Systems B.V.
@@ -35,7 +37,16 @@ Not affiliated with IKEA. SKÅDIS is a trademark of Inter IKEA Systems B.V.
    (CadQuery, PySide6, pyopenxr …, a few hundred MB).
 3. Start with `Skadis_Generator.bat`.
 
-## Interface
+## Windows
+
+- **Arrangement** (main window, opens at start): the pegboard with all parts, see below.
+- **Part editor** (button "Set up part …"): set up a single part in detail, view it and export it as STEP;
+  **"Add to arrangement"** puts it on the board.
+- **Draw channel** (button "Draw channel …"): click a channel route together on the grid, see below.
+
+Closing the main window quits the program.
+
+## Part editor
 
 Enter the parameters on the left – the 3D preview on the right updates automatically.
 Mouse: left drag = rotate, wheel = zoom, middle or Shift+left = pan.
@@ -67,10 +78,13 @@ The last used values are remembered when closing.
 
 ![Arrangement on the pegboard](docs/anordnung_en.png)
 
-The button **"Arrange on Skadis board …"** opens a separate window with a pegboard: IKEA 36 × 56,
-56 × 56 or 76 × 56 cm or a custom size in columns/rows.
+The main window shows a pegboard: IKEA 36 × 56, 56 × 56 or 76 × 56 cm or a custom size in columns/rows.
+The IKEA boards have 17 × 27 (36 × 56 cm), 27 × 27 (56 × 56 cm) or 37 × 27 (76 × 56 cm) rows of holes, no
+hole in any of the four corners and a 20 mm margin to the first hole centre. "Wall mount in the corner holes"
+shows the round caps of the IKEA mounting (four hole positions near the corners); parts lying on them are marked.
 
-- **Add current part** takes the part set up in the main window and places it on a free spot.
+- Parts come from the **part editor** ("Add to arrangement" places the part on a free spot) or from the
+  **Draw channel** window (at exactly the drawn spot).
 - **Click and drag a part** (otherwise left drag rotates the view), **arrow keys** move it, **Del** removes,
   **Ctrl+D** duplicates. Parts snap to whole or half columns/rows.
 - **↻/↺ Rotate 90°** (key **R** / **Shift+R**): the part is regenerated as a rotated variant, because the
@@ -88,6 +102,31 @@ The button **"Arrange on Skadis board …"** opens a separate window with a pegb
 Each part is calculated once in the background and cached as a triangle mesh
 (`%LOCALAPPDATA%\SkadisGenerator\netzcache`). Moving parts afterwards costs no computing time, and saved
 arrangements open immediately.
+
+## Drawing a channel on the grid
+
+The button **"Draw channel …"** opens a top view of the pegboard (same size as in the arrangement).
+
+- **Left click / drag** draws the route, **right** erases, **Shift+click** draws a straight line from the
+  last point, **Ctrl+wheel** zooms, **Ctrl+Z** undoes.
+- Every drawn cell stands for a block of **width × width** grid cells (width in columns, the same vertically
+  and horizontally, at least 2).
+- **Grid:** whole or half columns/rows. With half ones the channel can be shifted by half a cell and
+  junctions also get half branches (10 mm steps); straight pieces stay whole cells long.
+- It is turned into: corner → **elbow**, branch → **T-piece**, crossing → **cross**, straight pieces →
+  **cable channel**. The arms of a junction become its branches as far as possible – a drawn T is one
+  T-piece. The limit is the print bed; what is left becomes straight channels, long pieces are split into
+  parts of equal length.
+- **Print bed:** pick a printer from the list (common sizes) or enter a custom size. From it the program
+  works out how many cells a straight piece or a junction may have (3 mm clearance to the bed edge). With
+  **"Parts may also lie diagonally on the print bed"** straight pieces may lie diagonally and get longer.
+- Straight pieces are at least 3 cells long vertically and 2 horizontally (on half columns with width 2
+  one cell more each, otherwise no connector fits); the branches are chosen so that no remainders that are
+  too short are left.
+- Grey: parts already on the board. Red: parts would overlap, touch without being connected (the walls
+  stick out a bit more than 1 mm beyond the grid) or are too short.
+- **"Put on the pegboard"** places the parts at exactly this spot of the arrangement. The depth is set in
+  the drawing window; back wall, board thickness and cut-off slots come from the part editor.
 
 ## VR view
 
@@ -189,8 +228,9 @@ Fine dimensions (snap bead, tongue thickness, clearance, slot tolerance) are at 
 | File | Content |
 |---|---|
 | `skadis.py` | Geometry (CadQuery) and command line |
-| `skadis_gui.py` | Interface (PySide6 + VTK) |
-| `anordnung.py` | Arrangement on the pegboard (separate window) |
+| `skadis_gui.py` | Start and part editor (PySide6 + VTK) |
+| `anordnung.py` | Arrangement on the pegboard (main window) |
+| `kanal_zeichnen.py` | Draw a channel route on the grid and split it into parts |
 | `vr_ansicht.py` | VR view (OpenXR via pyopenxr), separate process |
 | `i18n.py` | Translations German / English |
 

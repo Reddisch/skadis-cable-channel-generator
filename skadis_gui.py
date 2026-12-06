@@ -1,6 +1,10 @@
 """
 Grafische Oberfläche für den Skadis-Generator (skadis.py).
 
+Hauptfenster beim Start ist die Anordnung auf der Lochplatte (anordnung.py). Diese Datei enthält den
+Teil-Editor (Klasse Hauptfenster): ein einzelnes Teil einstellen, ansehen, exportieren und mit
+„Zur Anordnung hinzufügen“ auf die Platte setzen.
+
 Links: Parameter, rechts: 3D-Vorschau
   linke Maustaste  = drehen        mittlere Taste / Shift+links = verschieben
   Mausrad / rechts = zoomen        Ansichts-Knöpfe über der Vorschau
@@ -16,7 +20,7 @@ import tempfile
 import traceback
 
 import numpy as np
-from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 import vtkmodules.qt
 vtkmodules.qt.PyQtImpl = "PySide6"
@@ -354,13 +358,16 @@ class RadSperre(QtCore.QObject):
 # Hauptfenster
 # --------------------------------------------------------------------------------------
 class Hauptfenster(QtWidgets.QMainWindow):
-    def __init__(self):
+    """Teil-Editor. Wird beim Schließen ganz abgebaut (ein nur verstecktes VTK-Fenster verliert unter Windows
+    beim erneuten Anzeigen sein Grafik-Handle); die Einstellungen werden gespeichert und beim nächsten Öffnen
+    wieder geladen."""
+    def __init__(self, anordnung=None):
         super().__init__()
-        self.setWindowTitle(T("Skadis Kabelkanal & Gehäuse – Generator"))
+        self.anordnung = anordnung
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        self.setWindowTitle(T("Teil-Editor"))
         self.resize(1400, 860)
         self.settings = QtCore.QSettings("SkadisGenerator", "GUI")
-        self.radsperre = RadSperre(self)
-        QtWidgets.QApplication.instance().installEventFilter(self.radsperre)
 
         self.nr = 0
         self.rechner = None
@@ -381,7 +388,6 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self._links_anpassen()
         self.setCentralWidget(split)
         self.statusBar().showMessage(T("Bereit"))
-        self._sprachmenue()
 
         self._laden()
         self._abzweig_felder()
@@ -401,6 +407,13 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.info.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.info.setStyleSheet("padding: 6px; border: 1px solid #555; border-radius: 4px;")
         lay.addWidget(self.info)
+        self.hinzu_knopf = QtWidgets.QPushButton(T("Zur Anordnung hinzufügen"))
+        self.hinzu_knopf.setMinimumHeight(36)
+        self.hinzu_knopf.setToolTip(T("Setzt das eingestellte Teil auf einen freien Platz der Lochplatte im "
+                                      "Hauptfenster."))
+        self.hinzu_knopf.clicked.connect(self.zur_anordnung)
+        self.hinzu_knopf.setVisible(self.anordnung is not None)
+        lay.addWidget(self.hinzu_knopf)
 
         g = QtWidgets.QGroupBox(T("Bauteil"))
         f = QtWidgets.QFormLayout(g)
@@ -538,12 +551,6 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.vr_knopf.clicked.connect(self.vr_umschalten)
         f3.addRow(self.vr_knopf)
         self.vr = None
-        self.anordnung = None
-        anordnen = QtWidgets.QPushButton(T("Auf Skadis-Board anordnen …"))
-        anordnen.setToolTip(T("Eigenes Fenster mit einer Skadis-Lochplatte (Größe wählbar), auf der die erzeugten "
-                              "Teile\nzusammengesetzt werden – Stückliste, STEP-Export und VR-Ansicht der Anordnung."))
-        anordnen.clicked.connect(self.anordnung_oeffnen)
-        f3.addRow(anordnen)
         lay.addWidget(g3)
 
         g4 = QtWidgets.QGroupBox(T("Export (STEP)"))
@@ -1154,7 +1161,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
             self.pl_bef.setCurrentIndex(max(0, self.pl_bef.findData(pl.get("befestigung"))))
         self.angeschnitten.setChecked(s.value("angeschnitten", "false") == "true")
         self.versatz = kanonischer_versatz(float(s.value("versatz_x", 0)), float(s.value("versatz_y", 0)))
-        self.schritt.setCurrentIndex(max(0, self.schritt.findData(float(s.value("schritt", 20)))))
+        self.schritt.setCurrentIndex(max(0, self.schritt.findData(float(s.value("schritt", 10)))))
         self._lage_text()
         self.ordner.setText(s.value("ordner", self.ordner.text()))
         for spec in s.value("kabel", []) or []:
@@ -1230,40 +1237,14 @@ class Hauptfenster(QtWidgets.QMainWindow):
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.vr.waitForFinished(3000)
 
-    # ---------------- Sprache ----------------
-    def _sprachmenue(self):
-        menue = self.menuBar().addMenu(T("Sprache / Language"))
-        gruppe = QtGui.QActionGroup(self)
-        aktuell = self.settings.value("sprache", "auto")
-        for code, text in (("auto", T("Automatisch (Windows-Sprache)")), ("de", "Deutsch"), ("en", "English")):
-            a = menue.addAction(text)
-            a.setCheckable(True)
-            a.setChecked(code == aktuell)
-            a.triggered.connect(lambda _=False, c=code: self._sprache_waehlen(c))
-            gruppe.addAction(a)
-
-    def _sprache_waehlen(self, code):
-        self.settings.setValue("sprache", code)
-        neu = i18n.system_language() if code == "auto" else code
-        if neu == i18n.LANG:
-            return
-        frage = QtWidgets.QMessageBox.question(
-            self, "Sprache / Language", T("Die Sprache wird nach einem Neustart übernommen. Jetzt neu starten?"))
-        if frage == QtWidgets.QMessageBox.Yes:
-            self.close()
-            QtCore.QProcess.startDetached(sys.executable, [os.path.abspath(__file__)])
-
-    def anordnung_oeffnen(self):
-        if self.anordnung is None:
-            import anordnung       # erst hier: das Modul importiert seinerseits skadis_gui
-            self.anordnung = anordnung.AnordnungsFenster(self)
-        self.anordnung.show()
-        self.anordnung.raise_()
-        self.anordnung.activateWindow()
+    def zur_anordnung(self):
+        if self.anordnung is not None:
+            self.anordnung.hinzufuegen(self.params())
+            self.statusBar().showMessage(T("Zur Anordnung hinzugefügt"), 5000)
 
     def closeEvent(self, e):
-        if self.anordnung is not None:
-            self.anordnung.beenden()
+        if self.anordnung is not None and self.anordnung.editor is self:
+            self.anordnung.editor = None
         self._vr_beenden()
         p = self.params()
         s = self.settings
@@ -1300,7 +1281,10 @@ def main():
     app.setStyle("Fusion")
     i18n.set_language(QtCore.QSettings("SkadisGenerator", "GUI").value("sprache", "auto"))
     zahlenformat()
-    f = Hauptfenster()
+    radsperre = RadSperre(app)
+    app.installEventFilter(radsperre)
+    import anordnung       # erst hier: das Modul importiert seinerseits skadis_gui
+    f = anordnung.AnordnungsFenster()
     f.show()
     sys.exit(app.exec())
 

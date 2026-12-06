@@ -24,6 +24,8 @@ für die IKEA-SKÅDIS-Lochplatte. Ausgabe als **STEP** (Unterteil und Deckel, sc
 - Deckel mit federnden Rastzungen (Fase an der Wurzel gegen Bruch)
 - Befestigung mit Drehverbinder und Verriegelung, beide ebenfalls als STEP exportierbar
 - Teile auf einer Skadis-Lochplatte anordnen (Größe wählbar), mit Stückliste und STEP-Export
+- Kabelkanal-Verlauf am Skadis-Raster zusammenklicken – daraus werden automatisch Kanäle, Winkel,
+  T-Stücke und Kreuzungen
 - Oberfläche auf Deutsch und Englisch (Menü „Sprache / Language“)
 
 Nicht mit IKEA verbunden. SKÅDIS ist eine Marke von Inter IKEA Systems B.V.
@@ -35,7 +37,16 @@ Nicht mit IKEA verbunden. SKÅDIS ist eine Marke von Inter IKEA Systems B.V.
    (CadQuery, PySide6, pyopenxr …, einige hundert MB).
 3. Start mit `Skadis_Generator.bat`.
 
-## Oberfläche
+## Fenster
+
+- **Anordnung** (Hauptfenster, öffnet sich beim Start): die Lochplatte mit allen Teilen, siehe unten.
+- **Teil-Editor** (Knopf „Teil einstellen …“): ein einzelnes Teil genau einstellen, ansehen und als STEP
+  exportieren; **„Zur Anordnung hinzufügen“** setzt es auf die Platte.
+- **Kanal zeichnen** (Knopf „Kanal zeichnen …“): Kanalverlauf am Raster zusammenklicken, siehe unten.
+
+Schließen des Hauptfensters beendet das Programm.
+
+## Teil-Editor
 
 Links Parameter eingeben – die 3D-Vorschau rechts aktualisiert sich automatisch.
 Maus: links ziehen = drehen, Mausrad = zoomen, Mitte bzw. Shift+links = verschieben.
@@ -68,11 +79,14 @@ Die zuletzt benutzten Werte werden beim Schließen gemerkt.
 
 ![Anordnung auf der Lochplatte](docs/anordnung_de.png)
 
-Knopf **„Auf Skadis-Board anordnen …“** öffnet ein eigenes Fenster mit einer Lochplatte: IKEA 36 × 56,
-56 × 56 oder 76 × 56 cm oder eine eigene Größe in Spalten/Zeilen.
+Das Hauptfenster zeigt eine Lochplatte: IKEA 36 × 56, 56 × 56 oder 76 × 56 cm oder eine eigene Größe in
+Spalten/Zeilen. Die IKEA-Platten haben 17 × 27 (36 × 56 cm), 27 × 27 (56 × 56 cm) bzw. 37 × 27 (76 × 56 cm)
+Lochreihen, alle vier Ecken ohne Loch und 20 mm Rand bis zur ersten Lochmitte. „Wandbefestigung in den
+Ecklöchern“ blendet die runden Kappen der IKEA-Befestigung ein (vier Lochpositionen nahe den Ecken); Teile, die
+darauf liegen, werden markiert.
 
-- **Aktuelles Teil hinzufügen** übernimmt das im Hauptfenster eingestellte Teil und setzt es auf einen
-  freien Platz.
+- Teile kommen aus dem **Teil-Editor** („Zur Anordnung hinzufügen“ setzt das Teil auf einen freien Platz)
+  oder aus dem Fenster **Kanal zeichnen** (an genau die gezeichnete Stelle).
 - **Teil anklicken und ziehen** (sonst dreht linkes Ziehen die Ansicht), **Pfeiltasten** verschieben,
   **Entf** entfernt, **Strg+D** dupliziert. Eingerastet wird in ganzen oder halben Spalten/Zeilen.
 - **↻/↺ 90° drehen** (Taste **R** / **Umschalt+R**): Das Teil wird als gedrehte Variante neu erzeugt, weil die
@@ -90,6 +104,31 @@ Knopf **„Auf Skadis-Board anordnen …“** öffnet ein eigenes Fenster mit ei
 Jedes Teil wird einmal im Hintergrund berechnet und als Dreiecksnetz zwischengespeichert
 (`%LOCALAPPDATA%\SkadisGenerator\netzcache`). Verschieben kostet danach keine Rechenzeit, und gespeicherte
 Anordnungen öffnen sich sofort.
+
+## Kanal am Raster zeichnen
+
+Knopf **„Kanal zeichnen …“** öffnet eine Draufsicht der Lochplatte (gleiche Größe wie in der Anordnung).
+
+- **Links klicken / ziehen** zeichnet den Verlauf, **rechts** radiert, **Umschalt+Klick** zieht eine gerade
+  Linie vom letzten Punkt, **Strg+Mausrad** zoomt, **Strg+Z** macht rückgängig.
+- Jedes gezeichnete Feld steht für einen Block von **Breite × Breite** Rasterfeldern (Breite in Spalten,
+  senkrecht und waagerecht gleich, mindestens 2).
+- **Raster:** ganze oder halbe Spalten/Zeilen. Mit halben kann der Kanal um ein halbes Feld versetzt liegen
+  und Abzweige bekommen auch halbe Abgänge (10 mm-Schritte); gerade Stücke bleiben ganze Felder lang.
+- Daraus wird automatisch: Ecke → **Winkel**, Abzweig → **T-Stück**, Kreuzung → **Kreuzung**, gerade
+  Stücke → **Kabelkanal**. Die Arme eines Abzweigs werden so weit wie möglich zu seinen Abgängen – ein
+  gezeichnetes T ist ein T-Stück. Begrenzt wird das durch das Druckbett; was übrig bleibt, wird zu geraden
+  Kanälen, lange Stücke werden in gleich lange Teile geteilt.
+- **Druckbett:** Drucker aus der Liste wählen (gängige Größen) oder eigene Größe eingeben. Daraus wird
+  berechnet, wie viele Felder ein gerades Stück bzw. ein Abzweig haben darf (3 mm Abstand zum Bettrand).
+  Mit **„Teile auch schräg aufs Druckbett legen“** dürfen gerade Stücke diagonal liegen und werden länger.
+- Gerade Stücke sind senkrecht mindestens 3, waagerecht mindestens 2 Felder lang (auf halben Spalten bei
+  Breite 2 je ein Feld mehr, sonst passt kein Verbinder); die Abgänge werden so gewählt, dass keine zu
+  kurzen Reste bleiben.
+- Grau: Teile, die schon auf der Platte liegen. Rot: Teile würden sich überlappen, berühren sich ohne
+  verbunden zu sein (die Wände ragen gut 1 mm über das Raster) oder sind zu kurz.
+- **„Auf die Lochplatte übernehmen“** setzt die Teile an genau diese Stelle der Anordnung. Tiefe stellt man
+  im Zeichenfenster ein, Rückwand, Plattendicke und angeschnittene Langlöcher kommen aus dem Teil-Editor.
 
 ## VR-Ansicht
 
@@ -188,8 +227,9 @@ Feinmaße (Rastwulst, Zungendicke, Spiel, Langloch-Toleranz) stehen oben in `ska
 | Datei | Inhalt |
 |---|---|
 | `skadis.py` | Geometrie (CadQuery) und Kommandozeile |
-| `skadis_gui.py` | Oberfläche (PySide6 + VTK) |
-| `anordnung.py` | Anordnung auf der Lochplatte (eigenes Fenster) |
+| `skadis_gui.py` | Start und Teil-Editor (PySide6 + VTK) |
+| `anordnung.py` | Anordnung auf der Lochplatte (Hauptfenster) |
+| `kanal_zeichnen.py` | Kanalverlauf am Raster zeichnen und in Teile zerlegen |
 | `vr_ansicht.py` | VR-Ansicht (OpenXR über pyopenxr), eigener Prozess |
 | `i18n.py` | Übersetzungen Deutsch / Englisch |
 
