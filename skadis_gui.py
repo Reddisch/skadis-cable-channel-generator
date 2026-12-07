@@ -1023,7 +1023,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.ren.SetBackground(*farben.f("hintergrund"))
         self.ren.SetBackground2(*farben.f("hintergrund2"))
         if getattr(self, "ergebnis", None):
-            schluessel = {"u": farben.unterteil_key(self.ergebnis["params"]["art"]), "d": "deckel", "p": "platte",
+            schluessel = {"u": farben.unterteil_key(self.ergebnis["params"]["art"]),
+                          "d": farben.deckel_key(self.ergebnis["params"]["art"]), "p": "platte",
                           "v": "verbinder", "a": "abdeckung", "pl": "platine"}
             for k, key in schluessel.items():
                 if self.actors.get(k):
@@ -1042,7 +1043,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
             for a in liste:
                 self.ren.RemoveActor(a)
         self.actors["u"] = actors(*erg["netz_u"], farben.f(farben.unterteil_key(erg["params"]["art"])))
-        self.actors["d"] = actors(*erg["netz_d"], farben.f("deckel"))
+        self.actors["d"] = actors(*erg["netz_d"], farben.f(farben.deckel_key(erg["params"]["art"])))
         self.actors["p"] = actors(*erg["netz_p"], farben.f("platte"), opacity=0.55, kanten=False) if erg["netz_p"] \
             else []
         self.actors["v"] = []
@@ -1138,7 +1139,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
                 dateien = list(skadis.export(u, d, name, ordner, dims))
                 if self.baugruppe.isChecked():
                     dateien.append(skadis.export_baugruppe(u, d, pts, name, ordner, p["platte"], farben={
-                        "unterteil": farben.f(farben.unterteil_key(p["art"])), "deckel": farben.f("deckel"),
+                        "unterteil": farben.f(farben.unterteil_key(p["art"])), "deckel": farben.f(farben.deckel_key(p["art"])),
                         "verbinder": farben.f("verbinder"), "abdeckung": farben.f("abdeckung")}))
                 if self.mit_verbinder.isChecked():
                     dateien.extend(skadis.export_verbinder(ordner))
@@ -1231,7 +1232,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
                     platte=self.zeige_platte.isChecked(),
                     sichtbar=dict(deckel=self.zeige_deckel.isChecked(), verbinder=self.zeige_verbinder.isChecked(),
                                   abdeckung=self.zeige_abdeckung.isChecked()),
-                    farben={**farben.fuer_vr(), "unterteil": list(farben.rgb(farben.unterteil_key(p["art"])))})
+                    farben={**farben.fuer_vr(), "unterteil": list(farben.rgb(farben.unterteil_key(p["art"]))),
+                            "deckel": list(farben.rgb(farben.deckel_key(p["art"])))})
         pfad = os.path.join(tempfile.gettempdir(), "skadis_vr_szene.npz")
         np.savez_compressed(pfad, meta=np.array(json.dumps(meta)), **daten)
         self.vr = QtCore.QProcess(self)

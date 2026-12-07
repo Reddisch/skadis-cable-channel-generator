@@ -30,7 +30,8 @@ TEXT_DUNKEL = (25, 25, 30, 255)
 ROT = (236, 96, 84, 255)
 ORANGE = (240, 170, 70, 255)
 
-SEITEN = (("bearbeiten", "Bearbeiten"), ("neu", "Neu"), ("zeichnen", "Zeichnen"), ("ansicht", "Ansicht"))
+SEITEN = (("bearbeiten", "Bearbeiten"), ("neu", "Neu"), ("zeichnen", "Zeichnen"), ("planen", "Planen"),
+          ("ansicht", "Ansicht"))
 
 # Neue Teile: Arten und Richtungen (Anzeige-Texte)
 ARTEN = (("kanal", "Kabelkanal"), ("winkel", "Winkel"), ("t_stueck", "T-Stück"), ("kreuz", "Kreuzung"),
@@ -255,7 +256,7 @@ def zeichne(z, hover=None):
     L = _Leinwand(hover)
     seite = z.get("seite", "bearbeiten")
     L.reihe([(1, T(text), f"seite:{k}", {"farbe": REITER_AN if k == seite else None, "fett": k == seite,
-                                         "groesse": 38}) for k, text in SEITEN], h=92)
+                                         "groesse": 33}) for k, text in SEITEN], h=92)
     getattr(_Seiten, seite)(L, z)
     if z.get("meldung"):
         L.trenner()
@@ -339,6 +340,52 @@ class _Seiten:
                    "am Bildschirm eingestellt."), TEXT_GRAU)], groesse=KLEIN)
 
     @staticmethod
+    def planen(L, z):
+        """Verlauf planen: Kanal-Mittellinien und Gehäuse-Umrisse mit dem Laser klicken (wie im Planfenster)."""
+        d = z.get("planen") or {}
+        an = z.get("planen_an", False)
+        geh = d.get("modus") == "gehaeuse"
+        L.reihe([(1, T("Planen: AN") if an else T("Planen: AUS"), "planen:an", {"an": an, "fett": True})], h=110)
+        L.reihe([(1, T("Kanal"), "planen:kanal", {"an": not geh}),
+                 (1, T("Gehäuse-Umriss"), "planen:gehaeuse", {"an": geh})])
+        L.reihe([(1, T("Setzen"), "planen:setzen", {"an": not z.get("plan_loeschen")}),
+                 (1, T("Löschen"), "planen:loeschen", {"an": bool(z.get("plan_loeschen"))})])
+        if geh:
+            L.wert(T("Gehäusetiefe:"), "gtiefe", f"{d.get('tiefe', 40):g} mm", "planen")
+            L.reihe([(1.5, T("Platine:"), "-", {}), (1, "", "planen:platine:-1", {"symbol": "links"}),
+                     (3.5, d.get("platine") or T("keine"), "-", {"fett": True, "groesse": KLEIN}),
+                     (1, "", "planen:platine:+1", {"symbol": "rechts"})])
+            if d.get("platine"):
+                L.reihe([(1.5, T("Drehung:"), "-", {}),
+                         (5.5, f"{d.get('drehung', 0)}°  ↻", "planen:drehung", {})])
+            L.reihe([(1, T("Punkt zurück"), "planen:punkt_zurueck", {"gesperrt": not d.get("umriss")}),
+                     (1, T("Umriss schließen"), "planen:umriss_schliessen", {"gesperrt": d.get("umriss", 0) < 3})])
+        else:
+            L.wert(T("Breite:"), "breite", T("{n} Spalten").format(n=d.get("breite", 2)), "planen")
+            L.reihe([(1.3, T("Raster:"), "-", {}),
+                     (1, T("ganz"), "planen:raster_ganz", {"an": d.get("raster") == 2}),
+                     (1, T("halb"), "planen:raster_halb", {"an": d.get("raster") == 1})])
+            L.reihe([(1, T("Linie beenden"), "planen:linie_ende", {"gesperrt": not d.get("linie_offen")})])
+        zeilen = [d.get("zusammenfassung") or T("Noch nichts gezeichnet.")]
+        if d.get("bett"):
+            zeilen.append((d["bett"], TEXT_GRAU))
+        if d.get("ersetzt"):
+            zeilen.append((T("{n} vorhandene Teile werden dabei neu aufgeteilt und ersetzt (gestrichelt).").format(
+                n=d["ersetzt"]), ORANGE))
+        zeilen += [("⚠ " + w, ROT) for w in d.get("warnungen", [])]
+        L.text(zeilen, groesse=KLEIN)
+        L.reihe([(1, T("Rückgängig"), "planen:rueckgaengig", {"gesperrt": not d.get("rueckgaengig")}),
+                 (1, T("Leeren"), "planen:leeren", {"gesperrt": d.get("leer", True)})])
+        L.reihe([(1, T("Auf die Lochplatte übernehmen"), "planen:uebernehmen",
+                  {"gesperrt": not d.get("uebernehmen"), "farbe": REITER_AN if d.get("uebernehmen") else None,
+                   "fett": True})], h=110)
+        hilfe = T("Trigger: Eckpunkte setzen (waagerecht, senkrecht oder 45°); Klick auf den Startpunkt schließt "
+                  "den Umriss.") if geh else T("Trigger: Anfang, nächster Klick: Ende der Strecke – weitere Klicks "
+                                               "zeichnen weiter.")
+        L.text([(hilfe + " " + T("Mit „Löschen“ entfernt ein Klick die Strecke bzw. das Gehäuse unter dem Laser."),
+                 TEXT_GRAU)], groesse=KLEIN)
+
+    @staticmethod
     def ansicht(L, z):
         L.reihe([(1, T("Deckel abheben") if not z.get("deckel_ab") else T("Deckel aufsetzen"), "ansicht:deckel",
                   {"an": z.get("deckel_ab")}),
@@ -379,7 +426,10 @@ if __name__ == "__main__":
                                               bett="Gerade Stücke bis 15 Felder", uebernehmen=True),
              farbprofile=[dict(name="Standard", text="Standard", an=True), dict(name="Bunt", text="Bunt", an=False),
                           dict(name="Dunkel", text="Dunkel", an=False), dict(name="Werkstatt", text="Werkstatt", an=False)],
-             zeichnen_an=True, platte=True, kappen_moeglich=True, massstab="1 : 1,00", meldung="")
+             planen=dict(modus="gehaeuse", tiefe=40, platine="Raspberry Pi 3 / 4 / 5", drehung=90, umriss=3,
+                         zusammenfassung="2 Teile: 1 × Kanal-Winkel, 1 × Gehäuse", bett="Gerade Stücke bis 15 Felder",
+                         warnungen=["Gehäuse ragt über die Lochplatte."], rueckgaengig=True, uebernehmen=False),
+             zeichnen_an=True, planen_an=True, platte=True, kappen_moeglich=True, massstab="1 : 1,00", meldung="")
     for s, _ in SEITEN:
         img, kn = zeichne(dict(z, seite=s), hover="app:drehen_uzs")
         p = os.path.join(tempfile.gettempdir(), f"vr_menue_{s}.png")

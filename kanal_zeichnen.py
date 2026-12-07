@@ -32,10 +32,14 @@ SYMBOL = {"unten_rechts": "┌", "unten_links": "┐", "oben_rechts": "└", "ob
           "unten": "┬", "oben": "┴", "rechts": "├", "links": "┤", None: "┼"}
 
 
-# Druckbetten (Name, Breite, Tiefe in mm); None = eigene Größe
+# Druckbetten (Name, Breite, Tiefe in mm); None = eigene Größe. Bambu Lab H2C/H2D: Druck mit einer Düse.
 DRUCKBETTEN = [("Bambu Lab A1 mini / Prusa MINI", 180, 180), ("Creality Ender-3", 220, 220),
-               ("Prusa MK4 / MK3S", 250, 210), ("Prusa Core One", 250, 220), ("Bambu Lab A1 / P1S / X1C", 256, 256),
-               ("Creality K1 Max", 300, 300), ("Prusa XL", 360, 360), ("eigene Größe", None, None)]
+               ("Prusa MK4 / MK3S", 250, 210), ("Prusa Core One", 250, 220),
+               ("Bambu Lab A1 / P1S / X1C / X2D", 256, 256), ("Creality K1 Max", 300, 300),
+               ("Bambu Lab H2C", 305, 320), ("Bambu Lab H2D", 325, 320), ("Bambu Lab H3C", 330, 320),
+               ("Prusa XL", 360, 360), ("eigene Größe", None, None)]
+BETT_STANDARD = 4                # 256 × 256
+BETT_ALT = [0, 1, 2, 3, 4, 5, 9, 10]   # frühere Einstellung „drucker“ (Listenplatz der alten Liste) -> neuer Platz
 BETT_RAND = 3.0                  # Abstand zum Rand des Druckbetts (mm, je Seite)
 
 
@@ -748,8 +752,16 @@ class ZeichenFenster(QtWidgets.QMainWindow):
         self.raster.setCurrentIndex(max(0, self.raster.findData(int(s.value("raster", 1)))))
         self.breite.setValue(int(s.value("breite", 2)))
         self.tiefe.setValue(float(s.value("tiefe", 25)))
-        i = int(s.value("drucker", 4))                                # Standard: 256 × 256
-        self.bett.setCurrentIndex(i if 0 <= i < self.bett.count() else 4)
+        namen = [n for n, _, _ in DRUCKBETTEN]
+        name = s.value("drucker_name")
+        if name in namen:
+            i = namen.index(name)
+        else:                                                         # ältere Einstellung: Listenplatz
+            try:
+                i = BETT_ALT[int(s.value("drucker", BETT_STANDARD))]
+            except (TypeError, ValueError, IndexError):
+                i = BETT_STANDARD
+        self.bett.setCurrentIndex(i)
         self.bett_b.setValue(int(s.value("bett_breite", 256)))
         self.bett_t.setValue(int(s.value("bett_tiefe", 256)))
         self.diagonal.setChecked(s.value("diagonal", "true") == "true")
@@ -917,7 +929,7 @@ class ZeichenFenster(QtWidgets.QMainWindow):
         s.setValue("raster", self.schritt())
         s.setValue("breite", self.breite.value())
         s.setValue("tiefe", self.tiefe.value())
-        s.setValue("drucker", self.bett.currentIndex())
+        s.setValue("drucker_name", DRUCKBETTEN[self.bett.currentIndex()][0])
         s.setValue("bett_breite", self.bett_b.value())
         s.setValue("bett_tiefe", self.bett_t.value())
         s.setValue("diagonal", "true" if self.diagonal.isChecked() else "false")

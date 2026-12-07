@@ -1029,12 +1029,106 @@ class VRApp:
             self._quad(GL, tex, M)
 
 
+# ------------------------------------------------------------------ Sanduhr (3D, solange gerechnet wird)
+UHR_RIESELN = 1.6        # s, bis der Sand unten ist
+UHR_DREHEN = 0.5         # s für das Umdrehen
+UHR_H = 0.036            # m, halbe Höhe des Glases
+UHR_R = 0.022            # m, Radius der Kolben
+UHR_HALS = 0.0025        # m, Radius am Hals
+
+
+def _uhr_r(z):
+    """Radius des Glases in der Höhe z (Kolben unten und oben, eng am Hals)."""
+    u = min(1.0, abs(z) / UHR_H)
+    return UHR_HALS + (UHR_R - UHR_HALS) * math.sin(math.pi / 2 * min(1.0, u * 1.25)) ** 0.8 * (1 - 0.25 * u ** 6)
+
+
+def _rotation(profil, n=28):
+    """Drehkörper um die Z-Achse aus einem Profil [(r, z), …] -> (Ecken, Normalen) als Dreiecke."""
+    v, nn = [], []
+    w = [2 * math.pi * k / n for k in range(n + 1)]
+    for (r0, z0), (r1, z1) in zip(profil, profil[1:]):
+        dr, dz = r1 - r0, z1 - z0
+        lg = math.hypot(dr, dz) or 1.0
+        nr, nz = dz / lg, -dr / lg                      # Normale des Profils (nach außen)
+        for a, b in zip(w, w[1:]):
+            ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
+            p = [(r0 * ca, r0 * sa, z0), (r1 * ca, r1 * sa, z1), (r1 * cb, r1 * sb, z1), (r0 * cb, r0 * sb, z0)]
+            q = [(nr * ca, nr * sa, nz), (nr * ca, nr * sa, nz), (nr * cb, nr * sb, nz), (nr * cb, nr * sb, nz)]
+            for i in (0, 1, 2, 0, 2, 3):
+                v.append(p[i])
+                nn.append(q[i])
+    return v, nn
+
+
+def _zylinder(r, z0, z1, x=0.0, y=0.0, n=20):
+    v, nn = _rotation([(0.0, z0), (r, z0), (r, z1), (0.0, z1)], n)
+    return [(a + x, b + y, c) for a, b, c in v], nn
+
+
+def sanduhr_netz(t):
+    """Sanduhr zur Zeit t (s): [(Farbe, Deckkraft, Ecken, Normalen)] in Metern, Hochachse Z. Der Sand rieselt
+    nach unten, dann dreht sich die Uhr um (seitlich, quer zur Blickrichtung) und dreht sich dabei langsam um sich selbst."""
+    zyklus = UHR_RIESELN + UHR_DREHEN
+    tz = t % zyklus
+    if tz < UHR_RIESELN:
+        anteil, flip = tz / UHR_RIESELN, 0.0
+    else:
+        anteil = 1.0
+        flip = math.pi * (0.5 - 0.5 * math.cos(math.pi * (tz - UHR_RIESELN) / UHR_DREHEN))
+    h = UHR_H
+    teile = []
+    # Sand oben: vom Hals bis zur sinkenden Oberfläche
+    oben = h * 0.82 * (1 - anteil)
+    if oben > 0.001:
+        zs = [0.0005 + (oben - 0.0005) * k / 10 for k in range(11)]
+        prof = [(0.0, zs[0])] + [(_uhr_r(z) * 0.93, z) for z in zs] + [(0.0, zs[-1])]
+        teile.append(((240, 190, 90), 1.0) + _rotation(prof))
+    # Sand unten: Haufen mit Spitze
+    unten = h * 0.6 * anteil
+    if unten > 0.001:
+        zs = [-h + unten * k / 8 for k in range(9)]
+        prof = [(0.0, -h)] + [(_uhr_r(z) * 0.93, z) for z in zs] + [(0.0, -h + unten + h * 0.35 * anteil)]
+        teile.append(((240, 190, 90), 1.0) + _rotation(prof))
+    if 0.0 < anteil < 1.0:                               # rieselnder Faden
+        teile.append(((240, 190, 90), 1.0) + _zylinder(0.0007, -h + unten, 0.0, n=8))
+    teile += _uhr_fest()
+    # drehen: langsam um die Hochachse, beim Umdrehen seitlich (Y-Achse liegt quer zur Blickrichtung)
+    R = rot_axis((0, 1, 0), flip) @ rot_axis((0, 0, 1), 0.6 * t)
+    out = []
+    for rgb, alpha, v, n in teile:
+        out.append((rgb, alpha, np.ascontiguousarray(np.asarray(v, np.float32) @ R.T.astype(np.float32)),
+                    np.ascontiguousarray(np.asarray(n, np.float32) @ R.T.astype(np.float32))))
+    return out
+
+
+_UHR_FEST = []
+
+
+def _uhr_fest():
+    """Teile der Sanduhr, die sich nicht ändern (Holzrahmen, Glas) – einmal berechnet."""
+    if not _UHR_FEST:
+        h = UHR_H
+        holz = (150, 100, 60)
+        teile = []
+        for z0 in (-h - 0.005, h):
+            teile.append((holz, 1.0) + _zylinder(UHR_R + 0.005, z0, z0 + 0.005))
+        for k in range(3):
+            a = 2 * math.pi * k / 3 + math.pi / 6
+            teile.append((holz, 1.0) + _zylinder(0.0016, -h, h, (UHR_R + 0.0025) * math.cos(a),
+                                                  (UHR_R + 0.0025) * math.sin(a), n=10))
+        zs = [-h + 2 * h * k / 40 for k in range(41)]
+        teile.append(((200, 225, 245), 0.28) + _rotation([(_uhr_r(z), z) for z in zs]))
+        _UHR_FEST.extend((rgb, a, np.asarray(v, np.float32), np.asarray(n, np.float32)) for rgb, a, v, n in teile)
+    return _UHR_FEST
+
+
 # ------------------------------------------------------------------ Anordnung (verbunden mit anordnung.py)
 FARBE_WAHL = (115, 199, 255)       # ausgewähltes Teil
 DECKEL_WAHL = (255, 219, 115)
 FARBE_WARN = (230, 82, 71)         # Überlappung / Warnung
 ZEICHEN_FARBEN = {"kanal": (77, 140, 217), "winkel": (235, 160, 64), "t_stueck": (225, 120, 60),
-                  "kreuz": (200, 90, 150)}
+                  "kreuz": (200, 90, 150), "gehaeuse": (90, 175, 120)}
 MENUE_BREITE = 0.28                # m – Menü über der linken Hand
 LASER_LANG = 1.5                   # m – Laser ins Leere
 
@@ -1077,6 +1171,11 @@ class VRAnordnung(VRApp):
         self.neu = vr_menue.neu_standard()
         self.zeichnen_an = False
         self.radieren = False
+        self.plan = None                      # Vorschau „Verlauf planen“ (von der Anordnung)
+        self.planen_an = False
+        self.plan_loeschen = False
+        self.plan_zeige = None
+        self.uhr_start = None                 # Sanduhr: seit wann gerechnet wird
         self.meldung = ("", 0.0)
         self.hover = None
         self.menue_key = None
@@ -1168,6 +1267,8 @@ class VRAnordnung(VRApp):
             self.app_menue = m.get("menue", {})
         elif typ == "zeichnung":
             self.zeichnung = m
+        elif typ == "plan":
+            self.plan = m
         elif typ == "farben":
             farben_setzen(m.get("farben"))
         elif typ == "meldung":
@@ -1226,7 +1327,7 @@ class VRAnordnung(VRApp):
         d = d / np.linalg.norm(d)
         menue = self._menue_treffer(o, d) if self.help and self.hands[0] is not None else None
         ebene = self._ebene(o, d, 0.0)
-        teil_id, teil_ab = (None, None) if self.zeichnen_an else self._teil_unter(o, d)
+        teil_id, teil_ab = (None, None) if self.zeichnen_an or self.planen_an else self._teil_unter(o, d)
         auf_menue = menue is not None and (ebene is None or menue[0] < ebene[0]) and \
             (teil_ab is None or menue[0] < teil_ab)
         hover = menue[1] if auf_menue else None
@@ -1246,6 +1347,10 @@ class VRAnordnung(VRApp):
             if auf_menue:
                 if hover:
                     self._menue_aktion(hover)
+            elif self.planen_an:
+                if ebene is not None:                    # ein Klick wie mit der Maus im Planfenster
+                    self._senden({"cmd": "planen", "art": "klick", "x": ebene[1], "y": ebene[2],
+                                  "loeschen": self.plan_loeschen})
             elif self.zeichnen_an:
                 if ebene is not None:
                     self.malen = True
@@ -1280,6 +1385,14 @@ class VRAnordnung(VRApp):
                 self._senden({"cmd": "zeichnen", "art": "zeige", "x": pos[0] if pos else None,
                               "y": pos[1] if pos else None})
 
+        if self.planen_an and not self.trig:              # Vorschau der nächsten Strecke / Ecke
+            pos = (ebene[1], ebene[2]) if ebene is not None and not auf_menue else None
+            if (pos is None) != (self.plan_zeige is None) or (pos and math.hypot(
+                    pos[0] - self.plan_zeige[0], pos[1] - self.plan_zeige[1]) > 2.0):
+                self.plan_zeige = pos
+                self._senden({"cmd": "planen", "art": "zeige", "x": pos[0] if pos else None,
+                              "y": pos[1] if pos else None})
+
     def _loslassen(self):
         if self.zug is not None:
             self._senden({"cmd": "abgelegt", "id": self.zug["id"]})
@@ -1294,6 +1407,7 @@ class VRAnordnung(VRApp):
         s = scale_of(self.W) / REAL
         text, bis = self.meldung
         z.update(seite=self.seite, neu=self.neu, zeichnen_an=self.zeichnen_an, radieren=self.radieren,
+                 planen_an=self.planen_an, plan_loeschen=self.plan_loeschen,
                  deckel_ab=self.deckel[1] > 0, ausgebaut=self.montage[1] > 0, platte=self.platte,
                  deckel_an=self.sichtbar.get("deckel", True), verbinder_an=self.sichtbar.get("verbinder", True),
                  echt=self.real_size,
@@ -1375,6 +1489,8 @@ class VRAnordnung(VRApp):
             n = teil[1]
             if n == "an":
                 self.zeichnen_an = not self.zeichnen_an
+                if self.zeichnen_an:
+                    self._planen_aus()
                 if not self.zeichnen_an:
                     self.zeige = None
                     self._senden({"cmd": "zeichnen", "art": "zeige", "x": None, "y": None})
@@ -1384,6 +1500,21 @@ class VRAnordnung(VRApp):
                 self._senden({"cmd": "zeichnen_aktion", "name": f"breite:{teil[2]}"})
             else:
                 self._senden({"cmd": "zeichnen_aktion", "name": n})
+        elif art == "planen":
+            n = teil[1]
+            if n == "an":
+                if self.planen_an:
+                    self._planen_aus()
+                else:
+                    self.planen_an = True
+                    if self.zeichnen_an:                  # nur ein Werkzeug auf der Platte
+                        self.zeichnen_an = False
+                        self.zeige = None
+                        self._senden({"cmd": "zeichnen", "art": "zeige", "x": None, "y": None})
+            elif n in ("setzen", "loeschen"):
+                self.plan_loeschen = n == "loeschen"
+            else:
+                self._senden({"cmd": "planen_aktion", "name": ":".join(teil[1:])})
         elif art == "ansicht":
             n = teil[1]
             if n == "deckel":
@@ -1404,6 +1535,11 @@ class VRAnordnung(VRApp):
                 self.reset()
             elif n == "beenden":
                 self.quit = True
+
+    def _planen_aus(self):
+        self.planen_an = False
+        self.plan_zeige = None
+        self._senden({"cmd": "planen", "art": "zeige", "x": None, "y": None})
 
     # -------------------------------------------------------------- Zeichnen (OpenGL)
     def _kanten(self, GL, lst):
@@ -1433,7 +1569,8 @@ class VRAnordnung(VRApp):
             if sb.get("deckel", True):
                 GL.glPushMatrix()
                 self._mult(GL, mat_T((0, 0, self.deckel[0])))
-                GL.glColor3f(*self._col(DECKEL_WAHL if t["gewaehlt"] else FARBEN["deckel"]))
+                GL.glColor3f(*self._col(DECKEL_WAHL if t["gewaehlt"] else FARBEN.get(
+                    "gehaeuse_deckel" if art == "gehaeuse" else "deckel", FARBEN["deckel"])))
                 GL.glCallList(v["d"])
                 self._kanten(GL, v["d_lines"])
                 GL.glPopMatrix()
@@ -1464,6 +1601,7 @@ class VRAnordnung(VRApp):
             GL.glDepthMask(GL.GL_TRUE)
             GL.glDisable(GL.GL_BLEND)
         self._draw_zeichnung(GL)                     # nach der Platte, sonst überdeckt sie die Vorschau
+        self._draw_plan(GL)
         GL.glPopMatrix()
 
     def _draw_zeichnung(self, GL):
@@ -1506,7 +1644,130 @@ class VRAnordnung(VRApp):
         GL.glDisable(GL.GL_BLEND)
         GL.glEnable(GL.GL_LIGHTING)
 
+    def _draw_plan(self, GL):
+        """Vorschau „Verlauf planen“ flach vor der Platte: Teile, Gehäuse (mit Platine), Mittellinien und die
+        Strecke bzw. Kante, die der nächste Klick setzen würde."""
+        pl = self.plan
+        if not pl or not self.planen_an and not pl.get("teile"):
+            return
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+        GL.glDepthMask(GL.GL_FALSE)
+        z = 1.2
+
+        def farbe(rgb, a=1.0):
+            c = self._col(rgb)
+            GL.glColor4f(c[0], c[1], c[2], a)
+
+        def linie(pts, rgb, breite, schleife=False, a=1.0):
+            farbe(rgb, a)
+            GL.glLineWidth(breite)
+            GL.glBegin(GL.GL_LINE_LOOP if schleife else GL.GL_LINE_STRIP)
+            for x, y in pts:
+                GL.glVertex3f(x, y, z + 0.6)
+            GL.glEnd()
+        for t in pl.get("teile", []):
+            rot = t.get("rot")
+            farbe((230, 80, 70) if rot else ZEICHEN_FARBEN.get(t["art"], (120, 120, 120)), 0.7)
+            if t["art"] == "gehaeuse":
+                GL.glBegin(GL.GL_TRIANGLES)
+                for tri in t["dreiecke"]:
+                    for x, y in tri:
+                        GL.glVertex3f(x, y, z)
+                GL.glEnd()
+                linie(t["umriss"], (150, 40, 35) if rot else (40, 100, 60), 2.5, schleife=True)
+                if t.get("platine"):
+                    x0, y0, x1, y1 = t["platine"]
+                    linie([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (20, 90, 50), 2.0, schleife=True)
+                    farbe((20, 90, 50))
+                    GL.glPointSize(7.0)
+                    GL.glBegin(GL.GL_POINTS)
+                    for x, y in t.get("bolzen", []):
+                        GL.glVertex3f(x, y, z + 0.8)
+                    GL.glEnd()
+            else:
+                GL.glBegin(GL.GL_QUADS)
+                for x0, y0, x1, y1 in t["form"]:
+                    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+                        GL.glVertex3f(x, y, z)
+                GL.glEnd()
+        if pl.get("ersetzt"):                          # Mittellinien vorhandener Teile, die neu aufgeteilt werden
+            GL.glEnable(GL.GL_LINE_STIPPLE)
+            GL.glLineStipple(3, 0x00FF)
+            for x0, y0, x1, y1 in pl["ersetzt"]:
+                linie([(x0, y0), (x1, y1)], (60, 60, 70), 3.0)
+            GL.glDisable(GL.GL_LINE_STIPPLE)
+        for x0, y0, x1, y1 in pl.get("linien", []):
+            linie([(x0, y0), (x1, y1)], (30, 30, 35), 4.0)
+        if self.planen_an:
+            blau = (240, 170, 70) if self.plan_loeschen else (40, 120, 220)
+            umriss = pl.get("umriss") or []
+            if len(umriss) >= 2:
+                linie(umriss, (40, 120, 220), 4.0)
+            anfang, ziel = pl.get("anfang"), pl.get("ziel")
+            if anfang and ziel and not self.plan_loeschen:
+                GL.glEnable(GL.GL_LINE_STIPPLE)
+                GL.glLineStipple(2, 0x0F0F)
+                linie([anfang, ziel], (40, 120, 220), 3.0)
+                if pl.get("schliessen") and umriss:
+                    linie([ziel, umriss[0]], (40, 120, 220), 1.5, a=0.5)
+                GL.glDisable(GL.GL_LINE_STIPPLE)
+            if umriss:
+                farbe((40, 120, 220), 0.4)
+                GL.glPointSize(16.0)
+                GL.glBegin(GL.GL_POINTS)
+                GL.glVertex3f(umriss[0][0], umriss[0][1], z + 0.8)        # Startpunkt: hier schließt der Umriss
+                GL.glEnd()
+            if ziel:
+                farbe(blau)
+                GL.glPointSize(9.0)
+                GL.glBegin(GL.GL_POINTS)
+                GL.glVertex3f(ziel[0], ziel[1], z + 1.0)
+                GL.glEnd()
+        GL.glDepthMask(GL.GL_TRUE)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glEnable(GL.GL_LIGHTING)
+
+    def _draw_sanduhr(self, GL):
+        """Solange die Anordnung Teile berechnet: Sanduhr in 3D, rechts unten im Blickfeld."""
+        if not self.app_menue.get("rechnet"):
+            self.uhr_start = None
+            return
+        jetzt = time.perf_counter()
+        if self.uhr_start is None:
+            self.uhr_start = jetzt
+        t = jetzt - self.uhr_start
+        M = self.head @ mat_T((0.17, -0.11, -0.65)) @ mat_L(rot_axis((1, 0, 0), math.radians(-90.0)))
+        GL.glPushMatrix()
+        self._mult(GL, M)
+        GL.glShadeModel(GL.GL_SMOOTH)
+        tq = round(t * 45) / 45                           # Netz höchstens 45-mal je Sekunde neu (beide Augen gleich)
+        if getattr(self, "_uhr_netz", (None,))[0] != tq:
+            self._uhr_netz = (tq, sanduhr_netz(tq))
+        teile = sorted(self._uhr_netz[1], key=lambda e: -e[1])    # durchsichtiges Glas zuletzt
+        GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+        GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
+        for rgb, alpha, v, n in teile:
+            c = self._col(rgb)
+            if alpha < 1.0:
+                GL.glEnable(GL.GL_BLEND)
+                GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+                GL.glDepthMask(GL.GL_FALSE)
+            GL.glColor4f(c[0], c[1], c[2], alpha)
+            GL.glVertexPointer(3, GL.GL_FLOAT, 0, v)
+            GL.glNormalPointer(GL.GL_FLOAT, 0, n)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(v))
+            if alpha < 1.0:
+                GL.glDepthMask(GL.GL_TRUE)
+                GL.glDisable(GL.GL_BLEND)
+        GL.glDisableClientState(GL.GL_NORMAL_ARRAY)
+        GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
+        GL.glShadeModel(GL.GL_FLAT)
+        GL.glPopMatrix()
+
     def _draw_labels(self, GL):
+        self._draw_sanduhr(GL)
         # erst das Menü, dann der Laser darüber – sonst verdeckt das Menü Strahl und Zielpunkt
         if self.help and self.hands[0] is not None:
             tex = self._menue_tex()

@@ -663,6 +663,15 @@ class PlanFlaeche(kz.Flaeche):
             p.setPen(QtGui.QPen(farbe.darker(150), 2))
             p.setBrush(fuell)
             p.drawPath(self._poly_pfad(poly))
+            if n is not None and self.f.teile[n].get("platine"):       # Platine (gestrichelt) mit Bolzen
+                (x0, y0, x1, y1), bolzen = self.f.teile[n]["platine"]
+                p.setPen(QtGui.QPen(QtGui.QColor(20, 90, 50), 1.5, QtCore.Qt.DashLine))
+                p.setBrush(QtGui.QColor(33, 128, 71, 70))
+                p.drawPolygon(QtGui.QPolygonF([self.px(x0, y0), self.px(x1, y0), self.px(x1, y1), self.px(x0, y1)]))
+                p.setPen(QtCore.Qt.NoPen)
+                p.setBrush(QtGui.QColor(20, 90, 50))
+                for bx, by in bolzen:
+                    p.drawEllipse(self.px(bx, by), 3.0, 3.0)
         if not self.f.gehaeuse_modus():
             return
         stift = QtGui.QPen(QtGui.QColor(40, 120, 220), 2.5)
@@ -744,7 +753,7 @@ class PlanFenster(kz.ZeichenFenster):
     EINSTELLUNGEN = "Planen"
     FLAECHE = PlanFlaeche
     TITEL = "Kanalverlauf planen"
-    VR = False
+    VR = True                                  # die VR-Ansicht zeigt den Plan (Seite „Planen“)
     HILFE = ("<b>Bedienung</b><br>Links klicken: Anfang, nächster Klick: Ende der Strecke (nur waagerecht oder "
              "senkrecht) – weitere Klicks zeichnen weiter<br>Doppelklick, Esc oder rechts klicken: Linienzug "
              "beenden<br>Rechts auf eine Strecke klicken: Strecke löschen<br>Strg + Mausrad: zoomen<br><br>"
@@ -764,6 +773,7 @@ class PlanFenster(kz.ZeichenFenster):
         self.gehaeuse = []                    # Gehäuse-Umrisse: Listen von Eckpunkten (halbe Felder)
         self.betroffen = []                   # vorhandene Teile, die beim Übernehmen ersetzt werden
         self.gehaeuse_meldungen = []
+        self._pl_merk = {}                    # Platinen-Prüfung je Umriss/Einstellung (ohne CAD, aber nicht ganz billig)
         super().__init__(anordnung)
         # Umschalter Kanal / Gehäuse-Umriss oben im linken Bereich
         g = QtWidgets.QGroupBox(T("Zeichnen"))
@@ -786,12 +796,105 @@ class PlanFenster(kz.ZeichenFenster):
         f.addRow(knoepfe)
         f.addRow(T("Gehäusetiefe:"), self.gehaeuse_tiefe)
         self.centralWidget().widget(0).layout().insertWidget(0, g)
+        self.centralWidget().widget(0).layout().insertWidget(1, self._platine_gruppe())
         self.modus_gehaeuse.toggled.connect(self._modus)
         self.gehaeuse_tiefe.valueChanged.connect(self.neu_berechnen)
         self.neu_berechnen()
         self.uebernehmen_knopf.setToolTip(T("Erst jetzt wird aus dem Plan mit der eingestellten Kanalbreite ein Satz "
                                             "Teile – sie werden an genau diese Stelle der Anordnung gesetzt.\nDer "
                                             "Plan wird danach geleert (Rückgängig holt ihn zurück)."))
+
+    def _platine_gruppe(self):
+        """Abstandsbolzen für eine Platine in den gezeichneten Gehäusen – die Lage sucht das Programm selbst."""
+        g = QtWidgets.QGroupBox(T("Platine im Gehäuse"))
+        g.setCheckable(True)
+        g.setToolTip(T("Abstandsbolzen auf der Rückwand der gezeichneten Gehäuse, auf die eine Platine geschraubt "
+                       "wird.\nDie Lage sucht das Programm selbst: möglichst mittig, ohne Wände und Rastzungen, mit "
+                       "möglichst wenigen wegfallenden Verbindern.\nGilt für alle Gehäuse dieses Plans."))
+        try:
+            st = {**skadis.PLATINE_STANDARD, **json.loads(self.settings.value("platine", "") or "{}")}
+        except (TypeError, ValueError):
+            st = dict(skadis.PLATINE_STANDARD)
+        g.setChecked(bool(st.get("an", False)))
+        self.pl_gruppe = g
+        f = QtWidgets.QFormLayout(g)
+        self.pl_form = f
+
+        def zahl(wert, mini, maxi, schritt, tip):
+            s = QtWidgets.QDoubleSpinBox()
+            s.setRange(mini, maxi)
+            s.setDecimals(1)
+            s.setSingleStep(schritt)
+            s.setSuffix(" mm")
+            s.setValue(float(wert))
+            s.setToolTip(tip)
+            return s
+
+        def paar(a, b):
+            w = QtWidgets.QWidget()
+            h = QtWidgets.QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(a, 1)
+            h.addWidget(QtWidgets.QLabel("×"))
+            h.addWidget(b, 1)
+            return w
+        self.pl_vorlage = QtWidgets.QComboBox()
+        for key, v in skadis.PLATINEN.items():
+            self.pl_vorlage.addItem(T(v[0]), key)
+        self.pl_vorlage.setCurrentIndex(max(0, self.pl_vorlage.findData(st["vorlage"])))
+        self.pl_b = zahl(st["b"], 5, 1000, 1, T("Breite der Platine"))
+        self.pl_h = zahl(st["h"], 5, 1000, 1, T("Höhe der Platine"))
+        self.pl_lx = zahl(st["lx"], 1, 1000, 0.5, T("Lochabstand waagerecht (Mitte zu Mitte)"))
+        self.pl_ly = zahl(st["ly"], 1, 1000, 0.5, T("Lochabstand senkrecht (Mitte zu Mitte)"))
+        self.pl_groesse = paar(self.pl_b, self.pl_h)
+        self.pl_abstand = paar(self.pl_lx, self.pl_ly)
+        self.pl_drehung = QtWidgets.QComboBox()
+        for d in (0, 90, 180, 270):
+            self.pl_drehung.addItem(f"{d}°", d)
+        self.pl_drehung.setCurrentIndex(max(0, self.pl_drehung.findData(int(st["drehung"]))))
+        self.pl_drehung.setToolTip(T("Platine gegen den Uhrzeigersinn drehen"))
+        self.pl_bolzen = zahl(st["bolzen"], 1, 200, 0.5, T("Höhe der Abstandsbolzen über der Rückwand"))
+        self.pl_bef = QtWidgets.QComboBox()
+        for key, v in skadis.BEFESTIGUNGEN.items():
+            self.pl_bef.addItem(T(v[0]), key)
+        self.pl_bef.setCurrentIndex(max(0, self.pl_bef.findData(st["befestigung"])))
+        self.pl_bef.setToolTip(T("Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben) oder "
+                                 "Kernloch für eine selbstschneidende Schraube"))
+        self.pl_bauteile = zahl(st["bauteile"], 0, 500, 1, T("Höchstes Bauteil über der Platine – wird gegen "
+                                                               "den Deckel geprüft"))
+        f.addRow(T("Vorlage:"), self.pl_vorlage)
+        f.addRow(T("Platine (B × H):"), self.pl_groesse)
+        f.addRow(T("Lochabstand (X × Y):"), self.pl_abstand)
+        f.addRow(T("Drehung:"), self.pl_drehung)
+        f.addRow(T("Bolzenhöhe:"), self.pl_bolzen)
+        f.addRow(T("Befestigung:"), self.pl_bef)
+        f.addRow(T("Bauteilhöhe:"), self.pl_bauteile)
+        self._pl_vorlage_gewaehlt(neu=False)
+        self.pl_vorlage.currentIndexChanged.connect(lambda *_: self._pl_vorlage_gewaehlt())
+        g.toggled.connect(self.neu_berechnen)
+        for sig in (self.pl_vorlage.currentIndexChanged, self.pl_drehung.currentIndexChanged,
+                    self.pl_bef.currentIndexChanged):
+            sig.connect(self.neu_berechnen)
+        for sp in (self.pl_b, self.pl_h, self.pl_lx, self.pl_ly, self.pl_bolzen, self.pl_bauteile):
+            sp.valueChanged.connect(self.neu_berechnen)
+        return g
+
+    def _pl_vorlage_gewaehlt(self, neu=True):
+        key = self.pl_vorlage.currentData()
+        eigen = key == "eigen"
+        self.pl_form.setRowVisible(self.pl_groesse, eigen)
+        self.pl_form.setRowVisible(self.pl_abstand, eigen)
+        if neu and not eigen:
+            self.pl_bef.setCurrentIndex(max(0, self.pl_bef.findData(skadis.PLATINEN[key][4])))
+
+    def platine(self):
+        """Platinen-Parameter für die gezeichneten Gehäuse (Lage: automatisch) oder None."""
+        if not getattr(self, "pl_gruppe", None) or not self.pl_gruppe.isChecked():
+            return None
+        return dict(vorlage=self.pl_vorlage.currentData(), b=self.pl_b.value(), h=self.pl_h.value(),
+                    lx=self.pl_lx.value(), ly=self.pl_ly.value(), dx=0.0, dy=0.0,
+                    drehung=self.pl_drehung.currentData(), bolzen=self.pl_bolzen.value(),
+                    befestigung=self.pl_bef.currentData(), bauteile=self.pl_bauteile.value(), auto=True)
 
     def gehaeuse_modus(self):
         return hasattr(self, "modus_gehaeuse") and self.modus_gehaeuse.isChecked()
@@ -815,6 +918,14 @@ class PlanFenster(kz.ZeichenFenster):
         s.setValue("gehaeuse", json.dumps(self.gehaeuse))
         if hasattr(self, "gehaeuse_tiefe"):
             s.setValue("gehaeuse_tiefe", self.gehaeuse_tiefe.value())
+        if hasattr(self, "pl_gruppe"):
+            pl = self.platine() or {}
+            pl.update(vorlage=self.pl_vorlage.currentData(), b=self.pl_b.value(), h=self.pl_h.value(),
+                      lx=self.pl_lx.value(), ly=self.pl_ly.value(), drehung=self.pl_drehung.currentData(),
+                      bolzen=self.pl_bolzen.value(), befestigung=self.pl_bef.currentData(),
+                      bauteile=self.pl_bauteile.value(), an=self.pl_gruppe.isChecked())
+            pl.pop("auto", None)
+            s.setValue("platine", json.dumps(pl))
 
     def zustand(self):
         return (list(self.linien), [list(p) for p in self.gehaeuse]) if (self.linien or self.gehaeuse) else None
@@ -908,6 +1019,11 @@ class PlanFenster(kz.ZeichenFenster):
                     raise skadis.ParameterFehler(T("Gehäuse zu klein für einen Verbinder."))
                 dx = min(p[0] for p in poly) * E + skadis.TEIL_SPALT / 2       # Teil-Koordinaten -> Platte
                 dy = min(p[1] for p in poly) * E + skadis.TEIL_SPALT / 2
+                lage = self._platine_pruefen(t["umriss"])
+                if lage:                                   # zum Einzeichnen: Platine und Bolzen auf der Platte
+                    cx, cy, b, h, rel = lage
+                    t["platine"] = ((cx + dx - b / 2, cy + dy - h / 2, cx + dx + b / 2, cy + dy + h / 2),
+                                    [(cx + dx + x, cy + dy + y) for x, y in rel])
                 grund = [(a + dx, b + dy, c + dx, d + dy) for a, b, c, d in skadis.form_rechtecke(t["umriss"])]
                 if not anordnung.auf_platten(grund, 0.0, 0.0, self.a.platten, 0.05):
                     raise skadis.ParameterFehler(T("Gehäuse ragt über die Lochplatte."))
@@ -919,10 +1035,38 @@ class PlanFenster(kz.ZeichenFenster):
             t["mm"] = grund
         return konflikte
 
+    def _platine_pruefen(self, umriss):
+        """Passt die eingestellte Platine in das Gehäuse? Sonst ParameterFehler (mit Begründung). Ohne CAD; die
+        Lage im fertigen Teil sucht skadis.gehaeuse_form noch einmal mit den tatsächlichen Verbindern.
+        Ergebnis: (Mitte x, Mitte y, Breite, Höhe, Bolzen relativ zur Mitte) in Teil-Koordinaten oder None."""
+        pl = self.platine()
+        if not pl:
+            return None
+        import anordnung
+        g = anordnung.grund_params(self.a.editor)
+        tiefe = self.gehaeuse_tiefe.value()
+        k = json.dumps([umriss, pl, tiefe, g["boden"], g["platte"]])
+        if k not in self._pl_merk:
+            try:
+                _, aussen, innen = skadis.form_konturen(umriss)
+                B, H = max(p[0] for p in aussen), max(p[1] for p in aussen)
+                pln = skadis.platine_normal(pl)
+                skadis.platine_pruefen(pln, B, H, tiefe, g["boden"], skadis.klemmdicke(g["platte"]),
+                                       skadis.form_loecher(umriss), poly=innen)
+                b, h, rel = skadis.platine_geometrie(pln)
+                self._pl_merk[k] = (None, (B / 2 + pln["dx"], H / 2 + pln["dy"], b, h, rel))
+            except skadis.ParameterFehler as e:
+                self._pl_merk[k] = (str(e), None)
+        fehler, lage = self._pl_merk[k]
+        if fehler:
+            raise skadis.ParameterFehler(fehler)
+        return lage
+
     def params_fuer(self, t):
         p = super().params_fuer(t)
         if t["art"] == "gehaeuse":
-            p.update(umriss=t["umriss"], tiefe=self.gehaeuse_tiefe.value(), richtung=None, kabel=[], platine=None)
+            p.update(umriss=t["umriss"], tiefe=self.gehaeuse_tiefe.value(), richtung=None, kabel=[],
+                     platine=self.platine())
         return p
 
     def uebernehmen(self):

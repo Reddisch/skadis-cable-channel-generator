@@ -625,6 +625,30 @@ EN = {
     "Verriegelung": "Lock",
     "Platine (Vorschau)": "Circuit board (preview)",
     "Hintergrund unten": "Background bottom",
+    "Gehäusedeckel": "Enclosure lid",
+    "Platine im Gehäuse": "Circuit board in the enclosure",
+    # VR: Seite „Planen“ (vr_menue.py)
+    "Planen": "Plan",
+    "Planen: AN": "Planning: ON",
+    "Planen: AUS": "Planning: OFF",
+    "Setzen": "Place",
+    "Platine:": "Board:",
+    "keine": "none",
+    "Punkt zurück": "Undo point",
+    "Umriss schließen": "Close outline",
+    "Linie beenden": "End line",
+    "Trigger: Eckpunkte setzen (waagerecht, senkrecht oder 45°); Klick auf den Startpunkt schließt den Umriss.":
+        "Trigger: place corners (horizontal, vertical or 45°); clicking the start point closes the outline.",
+    "Trigger: Anfang, nächster Klick: Ende der Strecke – weitere Klicks zeichnen weiter.":
+        "Trigger: start, next click: end of the segment – further clicks keep drawing.",
+    "Mit „Löschen“ entfernt ein Klick die Strecke bzw. das Gehäuse unter dem Laser.":
+        "With “Delete”, a click removes the segment or enclosure under the laser.",
+    "Abstandsbolzen auf der Rückwand der gezeichneten Gehäuse, auf die eine Platine geschraubt wird.\nDie Lage "
+    "sucht das Programm selbst: möglichst mittig, ohne Wände und Rastzungen, mit möglichst wenigen wegfallenden "
+    "Verbindern.\nGilt für alle Gehäuse dieses Plans.":
+        "Standoffs on the back wall of the drawn enclosures for screwing on a circuit board.\nThe program finds the "
+        "position itself: as central as possible, clear of walls and snap tongues, with as few connectors dropped "
+        "as possible.\nApplies to all enclosures in this plan.",
     "Hintergrund oben": "Background top",
     "Name des Profils:": "Profile name:",
     "Profil „{n}“ löschen?": "Delete profile “{n}”?",

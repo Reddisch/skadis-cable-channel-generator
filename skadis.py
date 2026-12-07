@@ -480,7 +480,7 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
         return abzweig(art, spalten, hoehe, tiefe, boden, richtung, kabel, lueftung, platte, abgang_v, abgang_h,
                        versatz, angeschnitten)
     if art == "gehaeuse" and umriss:
-        return gehaeuse_form(umriss, tiefe, boden, platte, lueftung, versatz, anschluesse)
+        return gehaeuse_form(umriss, tiefe, boden, platte, lueftung, versatz, anschluesse, platine)
 
     waende = waende_von(art, richtung)
 
@@ -804,8 +804,10 @@ def _poly_koerper(poly, z0, h):
     return cq.Workplane("XY").workplane(offset=z0).polyline(poly).close().extrude(h)
 
 
-def gehaeuse_form(umriss, tiefe, boden, platte=PLATTE, lueftung=False, versatz=(0.0, 0.0), anschluesse=()):
-    """Gehäuse mit frei gezeichnetem Umriss: (Unterteil, Deckel, Langlöcher, (B, H, T))."""
+def gehaeuse_form(umriss, tiefe, boden, platte=PLATTE, lueftung=False, versatz=(0.0, 0.0), anschluesse=(),
+                  platine=None):
+    """Gehäuse mit frei gezeichnetem Umriss: (Unterteil, Deckel, Langlöcher, (B, H, T)).
+    platine: wie bei bauteil(); mit platine["auto"] sucht sich die Platine selbst eine freie Lage."""
     T = tiefe
     klemm = klemmdicke(platte)
     _, aussen, innen = form_konturen(umriss)
@@ -833,7 +835,13 @@ def gehaeuse_form(umriss, tiefe, boden, platte=PLATTE, lueftung=False, versatz=(
     pts = form_loecher(umriss, versatz)
     if not pts:
         raise ParameterFehler(tr("Kein Platz für einen Verbinder – Gehäuse-Umriss größer zeichnen."))
+    pl = platine_normal(platine)
+    if pl:                                    # Verbinder, die einem Abstandsbolzen im Weg sind, entfallen
+        pts = platine_pruefen(pl, B, H, T, boden, klemm, pts, poly=innen)
     unterteil = loecher_schneiden(unterteil, pts, boden, klemm)
+    if pl:
+        bolzen, bohrung = platine_bolzen(pl, B, H, boden)
+        unterteil = unterteil.union(bolzen).cut(bohrung)
 
     # Deckel in derselben Form, Rastzungen an jeder Wand (Abstand zu den Ecken je nach Winkel)
     deckel = _ecken_runden(_poly_koerper(aussen, T, DECKEL), RADIUS)
@@ -959,8 +967,45 @@ def platine_entfallen(pl, B, H, pts):
     return _entfallen(pts, B / 2 + pl["dx"], H / 2 + pl["dy"], rel, BEFESTIGUNGEN[pl["befestigung"]][3])
 
 
-def _platine_lage_ok(pl, B, H, T, boden, klemm, pts, dx, dy, befestigung, geo):
-    """Probleme, die von der Lage der Platine abhängen (leer = passt). pts: verbleibende Verbinder."""
+_einwaerts_merk = {}
+
+
+def _einwaerts_gemerkt(poly, d):
+    k = (tuple(poly), round(d, 6))
+    if k not in _einwaerts_merk:
+        if len(_einwaerts_merk) > 64:
+            _einwaerts_merk.clear()
+        _einwaerts_merk[k] = _einwaerts(list(poly), d)
+    return _einwaerts_merk[k]
+
+
+def _rechteck_im_poly(poly, r):
+    """Liegt das Rechteck (x0, y0, x1, y1) ganz im Polygon? (Berühren erlaubt)"""
+    e = 1e-6
+    x0, y0, x1, y1 = r[0] + e, r[1] + e, r[2] - e, r[3] - e
+    if not all(_im_poly(poly, x, y) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))):
+        return False
+    for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):     # keine Kante darf das Rechteck schneiden
+        t0, t1, dx, dy = 0.0, 1.0, bx - ax, by - ay
+        for p, q in ((-dx, ax - x0), (dx, x1 - ax), (-dy, ay - y0), (dy, y1 - ay)):
+            if abs(p) < 1e-12:
+                if q < 0:
+                    t0, t1 = 1.0, 0.0
+                    break
+            else:
+                t = q / p
+                if p < 0:
+                    t0 = max(t0, t)
+                else:
+                    t1 = min(t1, t)
+        if t1 - t0 > 1e-9:
+            return False
+    return True
+
+
+def _platine_lage_ok(pl, B, H, T, boden, klemm, pts, dx, dy, befestigung, geo, poly=None):
+    """Probleme, die von der Lage der Platine abhängen (leer = passt). pts: verbleibende Verbinder.
+    poly: Innenwand eines Gehäuses mit freiem Umriss (sonst Rechteck B × H mit Wandstärke WAND)."""
     b, h, rel = geo
     _, _, _, d_bolzen = befestigung
     cx, cy = B / 2 + dx, H / 2 + dy
@@ -970,11 +1015,19 @@ def _platine_lage_ok(pl, B, H, T, boden, klemm, pts, dx, dy, befestigung, geo):
     probleme = []
     r_fuss = d_bolzen / 2 + BOLZEN_FUSS
     rechteck = (cx - b / 2, cy - h / 2, cx + b / 2, cy + h / 2)
-    x0, y0, x1, y1 = WAND + rand, WAND + rand, B - WAND - rand, H - WAND - rand
-    if rechteck[0] < x0 - 1e-6 or rechteck[1] < y0 - 1e-6 or rechteck[2] > x1 + 1e-6 or rechteck[3] > y1 + 1e-6 or \
-            any(cx + x - r_fuss < WAND - 1e-6 or cx + x + r_fuss > B - WAND + 1e-6 or
-                cy + y - r_fuss < WAND - 1e-6 or cy + y + r_fuss > H - WAND + 1e-6 for x, y in rel):
-        probleme.append("rand")
+    if poly is not None:
+        frei = _einwaerts_gemerkt(poly, rand)
+        if frei is None or not _rechteck_im_poly(frei, rechteck) or \
+                any(not _im_poly(poly, cx + x, cy + y) or _abstand_kante(poly, cx + x, cy + y) < r_fuss - 1e-6
+                    for x, y in rel):
+            probleme.append("rand")
+    else:
+        x0, y0, x1, y1 = WAND + rand, WAND + rand, B - WAND - rand, H - WAND - rand
+        if rechteck[0] < x0 - 1e-6 or rechteck[1] < y0 - 1e-6 or rechteck[2] > x1 + 1e-6 or \
+                rechteck[3] > y1 + 1e-6 or \
+                any(cx + x - r_fuss < WAND - 1e-6 or cx + x + r_fuss > B - WAND + 1e-6 or
+                    cy + y - r_fuss < WAND - 1e-6 or cy + y + r_fuss > H - WAND + 1e-6 for x, y in rel):
+            probleme.append("rand")
     if boden + pl["bolzen"] < klemm + ABD_H + 0.5:          # Platine läge auf einer Verriegelung
         r = ABD_D / 2 + 0.5
         for px, py in pts:
@@ -986,9 +1039,9 @@ def _platine_lage_ok(pl, B, H, T, boden, klemm, pts, dx, dy, befestigung, geo):
     return probleme
 
 
-def platine_ausweichen(pl, B, H, T, boden, klemm, pts, schritt=1.0):
+def platine_ausweichen(pl, B, H, T, boden, klemm, pts, schritt=1.0, poly=None):
     """Lage (dx, dy) der Platine, an der sie passt und die wenigsten Verbinder entfallen (bei Gleichstand die
-    nächstgelegene) – oder None."""
+    nächstgelegene) – oder None. poly: Innenwand eines Gehäuses mit freiem Umriss."""
     geo = platine_geometrie(pl)
     bef = BEFESTIGUNGEN[pl["befestigung"]]
     mx, my = (B - 2 * WAND) / 2, (H - 2 * WAND) / 2
@@ -1007,20 +1060,26 @@ def platine_ausweichen(pl, B, H, T, boden, klemm, pts, schritt=1.0):
         rest = [p for p in pts if p not in weg]
         if len(rest) < min(MIN_VERBINDER, len(pts)):
             continue
-        if not _platine_lage_ok(pl, B, H, T, boden, klemm, rest, dx, dy, bef, geo):
+        if not _platine_lage_ok(pl, B, H, T, boden, klemm, rest, dx, dy, bef, geo, poly):
             best = (len(weg), dx, dy)
             if not weg:
                 break
     return None if best is None else best[1:]
 
 
-def platine_pruefen(pl, B, H, T, boden, klemm, pts):
+def platine_pruefen(pl, B, H, T, boden, klemm, pts, poly=None):
     """Wirft ParameterFehler mit Erklärung und – wenn möglich – einem Vorschlag für eine freie Lage.
-    Gibt die verbleibenden Verbinder zurück (die den Bolzen im Weg sind, entfallen)."""
+    Gibt die verbleibenden Verbinder zurück (die den Bolzen im Weg sind, entfallen).
+    poly: Innenwand eines Gehäuses mit freiem Umriss. pl["auto"]: Lage selbst suchen (ab dx/dy) – das Ergebnis
+    steht danach in pl["dx"], pl["dy"]."""
     if pl["befestigung"] not in BEFESTIGUNGEN:
         raise ParameterFehler(tr("Unbekannte Befestigung '{b}'.").format(b=pl["befestigung"]))
     bef = BEFESTIGUNGEN[pl["befestigung"]]
     geo = platine_geometrie(pl)
+    if pl.get("auto"):
+        frei = platine_ausweichen(pl, B, H, T, boden, klemm, pts, 1.0 if poly is None else 2.0, poly)
+        if frei is not None:
+            pl["dx"], pl["dy"] = frei
     meldungen = []
     if pl["bolzen"] + boden - BOLZEN_RESTBODEN < bef[2] - 1e-6:
         meldungen.append(tr("Abstandsbolzen zu niedrig für die Befestigung: mindestens {h} mm.").format(
@@ -1032,7 +1091,7 @@ def platine_pruefen(pl, B, H, T, boden, klemm, pts):
             o=_z(f"{oben:.1f}"), t=_z(f"{T - 0.5:.1f}")))
     weg = _entfallen(pts, B / 2 + pl["dx"], H / 2 + pl["dy"], geo[2], bef[3])
     rest = [p for p in pts if p not in weg]
-    lage = _platine_lage_ok(pl, B, H, T, boden, klemm, rest, pl["dx"], pl["dy"], bef, geo)
+    lage = _platine_lage_ok(pl, B, H, T, boden, klemm, rest, pl["dx"], pl["dy"], bef, geo, poly)
     if len(rest) < min(MIN_VERBINDER, len(pts)):
         lage.append("verbinder")
     texte = {"rand": tr("Platine passt an dieser Stelle nicht ins Gehäuse (Wände, Rastzungen des Deckels)."),
@@ -1041,7 +1100,7 @@ def platine_pruefen(pl, B, H, T, boden, klemm, pts):
              .format(h=_z(f"{klemm + ABD_H + 0.5 - boden:.1f}"))}
     meldungen += [texte[p] for p in lage]
     if lage:
-        frei = platine_ausweichen(pl, B, H, T, boden, klemm, pts)
+        frei = None if pl.get("auto") else platine_ausweichen(pl, B, H, T, boden, klemm, pts, poly=poly)
         if frei is not None:
             meldungen.append(tr("Freie Lage z. B. bei X = {x} mm, Y = {y} mm (Knopf „Freie Lage suchen“).").format(
                 x=_z(f"{frei[0]:g}"), y=_z(f"{frei[1]:g}")))

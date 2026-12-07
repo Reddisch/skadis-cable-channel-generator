@@ -26,6 +26,13 @@ for the IKEA SKÅDIS pegboard. Output is **STEP** (base and lid, already in prin
 - Arrange parts on a Skadis pegboard (selectable size), with parts list and STEP export
 - Click a cable channel route together on the Skadis grid – it is turned into channels, elbows,
   T-pieces and crosses automatically
+- **Plan route:** draw the whole channel route as centre lines; the program picks elbows, T-pieces and
+  crosses, makes the arms as long as the print bed allows and also inserts junctions into channels that are
+  already on the board
+- **Free-form enclosures:** draw an outline with horizontal, vertical and 45° edges, optionally with a
+  circuit board – also in VR
+- Parts are calculated in parallel on several CPU cores; an animated hourglass shows that work is in
+  progress (a 3D hourglass in VR)
 - Interface in English and German (menu "Language / Sprache")
 - Colour profiles: your own colour for every part type, save and load profiles and share them as a file (menu "Colours")
 
@@ -44,6 +51,7 @@ Not affiliated with IKEA. SKÅDIS is a trademark of Inter IKEA Systems B.V.
 - **Part editor** (button "Set up part …"): set up a single part in detail, view it and export it as STEP;
   **"Add to arrangement"** puts it on the board.
 - **Draw channel** (button "Draw channel …"): click a channel route together on the grid, see below.
+- **Plan route** (button "Plan route …"): draw channels as centre lines and enclosure outlines, see below.
 
 Closing the main window quits the program.
 
@@ -122,7 +130,9 @@ take all boards into account.
 
 Each part is calculated once in the background and cached as a triangle mesh
 (`%LOCALAPPDATA%\SkadisGenerator\netzcache`). Moving parts afterwards costs no computing time, and saved
-arrangements open immediately.
+arrangements open immediately. Several processes calculate at the same time (about one per CPU core, at
+most 8); while they run, an hourglass turns in the top left corner. A watchdog restarts the processes if no
+result arrives for two minutes, and after a second hang it carries on in a single thread.
 
 ## Drawing a channel on the grid
 
@@ -140,7 +150,8 @@ The button **"Draw channel …"** opens a top view of the pegboard (same size as
   **cable channel**. The arms of a junction become its branches as far as possible – a drawn T is one
   T-piece. The limit is the print bed; what is left becomes straight channels, long pieces are split into
   parts of equal length.
-- **Print bed:** pick a printer from the list (common sizes) or enter a custom size. From it the program
+- **Print bed:** pick a printer from the list (common sizes, including Prusa, Creality and Bambu Lab
+  A1 mini to H3C; for H2C/H2D the single-nozzle area counts) or enter a custom size. From it the program
   works out how many cells a straight piece or a junction may have (3 mm clearance to the bed edge). With
   **"Parts may also lie diagonally on the print bed"** straight pieces may lie diagonally and get longer.
 - Straight pieces are at least 3 cells long vertically and 2 horizontally (on half columns with width 2
@@ -151,13 +162,40 @@ The button **"Draw channel …"** opens a top view of the pegboard (same size as
 - **"Put on the pegboard"** places the parts at exactly this spot of the arrangement. The depth is set in
   the drawing window; back wall, board thickness and cut-off slots come from the part editor.
 
+## Plan route
+
+![Plan route](docs/planen_en.png)
+
+Button **"Plan route …"**: instead of painting cell by cell, the whole route is planned up front. The other
+windows stay available as before.
+
+- **Channel:** lines are the **centre** of the channels, horizontal or vertical only. Left click = start,
+  next click = end of the segment, further clicks keep drawing; double click, Esc or right click finish the
+  line, right-clicking a segment deletes it.
+- Only on **"Put on the pegboard"** does the program decide, based on the channel width: corner → elbow,
+  branch → T-piece, crossing → cross, otherwise straight channels. The **arms** get as long as the print bed
+  allows – each arm with its own length – and the joint between two junctions lies as close to the middle
+  as possible. If the arms are not enough, equally long straight pieces go in between.
+- **Existing channels** show up as dashed centre lines. If a new line meets one, a cross, T-piece or elbow is
+  inserted there afterwards – even with a different channel width (the junction gets the matching width in
+  each direction); the affected parts are split up anew and replaced.
+- **Enclosure outline:** place corners (horizontal, vertical or 45°); clicking the start point or a double
+  click closes the outline. The area inside becomes **one** enclosure of exactly this shape (back wall, walls
+  with snap bead, lid with snap tongues, slots on the grid). Channels ending at a straight enclosure wall are
+  connected there. An enclosure too large for the print bed is marked red (it is not split).
+- **Circuit board in the enclosure:** template, rotation, standoff height, fastening and component height as
+  in the part editor. The program finds the position itself (clear of walls, bevels and snap tongues, with as
+  few connectors dropped as possible); it is drawn dashed in the plan with its standoffs. If the board does
+  not fit, the enclosure turns red and the reason is shown.
+- Grey: parts already on the board. Red: parts overlap or do not fit like this.
+
 ## Colour profiles
 
 ![Colour profiles](docs/farben_en.png)
 
 Menu **"Colours"** in the arrangement window: switch profiles quickly at the top, below is **"Edit colour profiles …"**.
 
-- One colour each for pegboard, channel, elbow, T-piece, cross, enclosure, lid, connector, lock,
+- One colour each for pegboard, channel, elbow, T-piece, cross, enclosure, lid, enclosure lid, connector, lock,
   circuit board preview and background. Changes show up in all windows right away; "Cancel" undoes them.
 - **"Default"** holds the familiar colours (blue / orange) and cannot be overwritten – keep changed colours
   with **"Save as …"** as your own profile. Own profiles: save, delete, **export / import** as a `.json` file.
@@ -175,11 +213,14 @@ changes on the screen (and vice versa).
 
 - **Laser** on the right controller, **trigger** = click. Clicking a part selects it, holding drags it
   across the board (snaps like with the mouse).
-- **Menu above the left hand** (press left stick: off/on), large text, four pages:
+- **Menu above the left hand** (press left stick: off/on), large text, five pages:
   - **Edit:** step whole/half, ◀ ▲ ▼ ▶ move, rotate 90°, duplicate, remove, undo.
   - **New:** set type, direction, width, length or branches and depth, "Put on the board".
   - **Draw:** draw a channel with the laser directly on the board (paint/erase, width, grid), preview in
     the colours of the drawing window, "Put on the pegboard".
+  - **Plan:** like the "Plan route" window – place channel centre lines and enclosure outlines with the
+    trigger (place/delete), set width, grid, enclosure depth and circuit board, end line, undo point, close
+    outline, "Put on the pegboard". The preview lies on the board; the screen shows everything too.
   - **View:** lift lids, remove connectors; show/hide lids, connectors and pegboard separately; switch colour profile;
     wall mount, real size, reset, quit.
 
@@ -193,7 +234,9 @@ changes on the screen (and vice versa).
 | X | pegboard on / off |
 | Y | remove / insert connectors + covers (connectors first turn 90°, then pull out) |
 | Menu (left) | quit |
-| Right trigger | (arrangement) click in the menu, select and drag parts, draw |
+| Right trigger | (arrangement) click in the menu, select and drag parts, draw, plan |
+
+While the arrangement is calculating parts, a **3D hourglass** floats in the lower right of your view.
 
 ## Command line
 
@@ -280,6 +323,8 @@ Fine dimensions (snap bead, tongue thickness, clearance, slot tolerance) are at 
 | `skadis_gui.py` | Start and part editor (PySide6 + VTK) |
 | `anordnung.py` | Arrangement on the pegboard (main window) |
 | `kanal_zeichnen.py` | Draw a channel route on the grid and split it into parts |
+| `kanal_plan.py` | Plan route: centre lines and enclosure outlines, splitting into parts |
+| `sanduhr.py` | animated hourglass ("calculating") |
 | `vr_ansicht.py` | VR view (OpenXR via pyopenxr), separate process |
 | `vr_menue.py` | Hand menu of the VR arrangement (Pillow) |
 | `vr_steuerung.py` | Connection arrangement ↔ VR view (TCP on 127.0.0.1 only) |

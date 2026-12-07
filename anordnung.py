@@ -1622,7 +1622,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         rot = bool(teil.fehler or teil.warnung)
         f = farben.f
         farbe = {"u": FARBE_FEHLER if rot else (FARBE_WAHL if gewaehlt else f(farben.unterteil_key(teil.params["art"]))),
-                 "d": FARBE_FEHLER if rot else (DECKEL_WAHL if gewaehlt else f("deckel")),
+                 "d": FARBE_FEHLER if rot else (DECKEL_WAHL if gewaehlt else f(farben.deckel_key(teil.params["art"]))),
                  "v": f("verbinder"), "a": f("abdeckung")}
         for a, typ in teil.actors:
             p = a.GetProperty()
@@ -2037,7 +2037,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
                     loc = cq.Location(cq.Vector(t.x, t.y, 0))
                     fu = farben.f(farben.unterteil_key(t.params["art"]))
                     asm.add(u, name=f"Teil_{i + 1}_Unterteil", loc=loc, color=cq.Color(*fu))
-                    asm.add(dk, name=f"Teil_{i + 1}_Deckel", loc=loc, color=cq.Color(*farben.f("deckel")))
+                    asm.add(dk, name=f"Teil_{i + 1}_Deckel", loc=loc, color=cq.Color(*farben.f(farben.deckel_key(t.params["art"]))))
                     if v is not None:
                         asm.add(v, name=f"Teil_{i + 1}_Verbinder", loc=loc, color=cq.Color(*farben.f("verbinder")))
                         asm.add(a, name=f"Teil_{i + 1}_Verriegelung", loc=loc,

@@ -1,5 +1,5 @@
 """
-Farbprofile: eine Farbe je Bauteil (Lochplatte, Kanal, Winkel, T-Stück, Kreuzung, Gehäuse, Deckel, Verbinder …).
+Farbprofile: eine Farbe je Bauteil (Lochplatte, Kanal, Winkel, T-Stück, Kreuzung, Gehäuse, Deckel, Gehäusedeckel, Verbinder …).
 
 „Standard“ sind die bisherigen Farben und lässt sich nicht ändern. Eigene Profile liegen in den
 Einstellungen (QSettings „SkadisGenerator/Farben“) und lassen sich als .json-Datei weitergeben.
@@ -22,6 +22,7 @@ KATEGORIEN = [
     ("kreuz", "Kreuzung", (77, 140, 217)),
     ("gehaeuse", "Gehäuse", (77, 140, 217)),
     ("deckel", "Deckel", (235, 158, 64)),
+    ("gehaeuse_deckel", "Gehäusedeckel", (235, 158, 64)),
     ("verbinder", "Verbinder", (51, 51, 56)),
     ("abdeckung", "Verriegelung", (204, 209, 214)),
     ("platine", "Platine (Vorschau)", (33, 128, 71)),
@@ -56,6 +57,8 @@ def _vollstaendig(farben):
                 erg[k] = tuple(max(0, min(255, int(c))) for c in f)[:3]
             except (TypeError, ValueError):
                 pass
+    if farben and "gehaeuse_deckel" not in farben:      # ältere Profile: Gehäusedeckel wie die übrigen Deckel
+        erg["gehaeuse_deckel"] = erg["deckel"]
     return erg
 
 
@@ -138,6 +141,10 @@ def f(key):
 
 def unterteil_key(art):
     return art if art in UNTERTEILE else "kanal"
+
+
+def deckel_key(art):
+    return "gehaeuse_deckel" if art == "gehaeuse" else "deckel"
 
 
 def fuer_vr():

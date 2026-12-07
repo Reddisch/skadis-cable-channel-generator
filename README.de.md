@@ -26,6 +26,13 @@ für die IKEA-SKÅDIS-Lochplatte. Ausgabe als **STEP** (Unterteil und Deckel, sc
 - Teile auf einer Skadis-Lochplatte anordnen (Größe wählbar), mit Stückliste und STEP-Export
 - Kabelkanal-Verlauf am Skadis-Raster zusammenklicken – daraus werden automatisch Kanäle, Winkel,
   T-Stücke und Kreuzungen
+- **Verlauf planen:** den ganzen Kanalverlauf als Mittellinien zeichnen; das Programm wählt Winkel,
+  T-Stücke und Kreuzungen, macht die Arme so lang, wie das Druckbett erlaubt, und fügt Abzweige auch in
+  schon liegende Kanäle ein
+- **Gehäuse in freier Form:** Umriss mit waagerechten, senkrechten und 45°-Kanten zeichnen, auf Wunsch mit
+  Platine – auch in VR
+- Teile werden parallel auf mehreren Prozessorkernen berechnet; eine animierte Sanduhr zeigt, dass gerechnet
+  wird (in VR als 3D-Sanduhr)
 - Oberfläche auf Deutsch und Englisch (Menü „Sprache / Language“)
 - Farbprofile: eigene Farbe je Bauteil, Profile speichern, laden und als Datei weitergeben (Menü „Farben“)
 
@@ -44,6 +51,8 @@ Nicht mit IKEA verbunden. SKÅDIS ist eine Marke von Inter IKEA Systems B.V.
 - **Teil-Editor** (Knopf „Teil einstellen …“): ein einzelnes Teil genau einstellen, ansehen und als STEP
   exportieren; **„Zur Anordnung hinzufügen“** setzt es auf die Platte.
 - **Kanal zeichnen** (Knopf „Kanal zeichnen …“): Kanalverlauf am Raster zusammenklicken, siehe unten.
+- **Verlauf planen** (Knopf „Verlauf planen …“): Kanäle als Mittellinien und Gehäuse-Umrisse zeichnen,
+  siehe unten.
 
 Schließen des Hauptfensters beendet das Programm.
 
@@ -123,7 +132,10 @@ VR und STEP-Export (eine Lochplatte je Platte) berücksichtigen alle Platten.
 
 Jedes Teil wird einmal im Hintergrund berechnet und als Dreiecksnetz zwischengespeichert
 (`%LOCALAPPDATA%\SkadisGenerator\netzcache`). Verschieben kostet danach keine Rechenzeit, und gespeicherte
-Anordnungen öffnen sich sofort.
+Anordnungen öffnen sich sofort. Gerechnet wird in mehreren Prozessen gleichzeitig (etwa einer je
+Prozessorkern, höchstens 8); solange das läuft, dreht sich oben links eine Sanduhr. Ein Wächter startet die
+Prozesse neu, wenn zwei Minuten lang kein Ergebnis kommt, und rechnet nach einem zweiten Hänger nur noch in
+einem Thread weiter.
 
 ## Kanal am Raster zeichnen
 
@@ -141,7 +153,8 @@ Knopf **„Kanal zeichnen …“** öffnet eine Draufsicht der Lochplatte (gleic
   Stücke → **Kabelkanal**. Die Arme eines Abzweigs werden so weit wie möglich zu seinen Abgängen – ein
   gezeichnetes T ist ein T-Stück. Begrenzt wird das durch das Druckbett; was übrig bleibt, wird zu geraden
   Kanälen, lange Stücke werden in gleich lange Teile geteilt.
-- **Druckbett:** Drucker aus der Liste wählen (gängige Größen) oder eigene Größe eingeben. Daraus wird
+- **Druckbett:** Drucker aus der Liste wählen (gängige Größen, u. a. Prusa, Creality und Bambu Lab A1 mini
+  bis H3C; bei H2C/H2D zählt die Fläche für den Druck mit einer Düse) oder eigene Größe eingeben. Daraus wird
   berechnet, wie viele Felder ein gerades Stück bzw. ein Abzweig haben darf (3 mm Abstand zum Bettrand).
   Mit **„Teile auch schräg aufs Druckbett legen“** dürfen gerade Stücke diagonal liegen und werden länger.
 - Gerade Stücke sind senkrecht mindestens 3, waagerecht mindestens 2 Felder lang (auf halben Spalten bei
@@ -152,13 +165,42 @@ Knopf **„Kanal zeichnen …“** öffnet eine Draufsicht der Lochplatte (gleic
 - **„Auf die Lochplatte übernehmen“** setzt die Teile an genau diese Stelle der Anordnung. Tiefe stellt man
   im Zeichenfenster ein, Rückwand, Plattendicke und angeschnittene Langlöcher kommen aus dem Teil-Editor.
 
+## Verlauf planen
+
+![Verlauf planen](docs/planen_de.png)
+
+Knopf **„Verlauf planen …“**: Hier wird nicht Feld für Feld gemalt, sondern der ganze Verlauf vorab geplant.
+Die bisherigen Fenster bleiben daneben bestehen.
+
+- **Kanal:** Linien sind die **Mitte** der Kanäle, nur waagerecht oder senkrecht. Links klicken = Anfang,
+  nächster Klick = Ende der Strecke, weitere Klicks zeichnen weiter; Doppelklick, Esc oder rechts klicken
+  beenden den Linienzug, rechts auf eine Strecke klicken löscht sie.
+- Erst beim **Übernehmen** entscheidet das Programm anhand der eingestellten Kanalbreite: Ecke → Winkel,
+  Abzweig → T-Stück, Kreuzung → Kreuzung, sonst gerade Kanäle. Die **Arme** werden so lang, wie das Druckbett
+  erlaubt – jeder Arm mit eigener Länge –, und der Stoß zwischen zwei Abzweigen liegt möglichst mittig.
+  Reichen die Arme nicht, kommen gleich lange gerade Stücke dazwischen.
+- **Vorhandene Kanäle** erscheinen als gestrichelte Mittellinien. Trifft eine neue Linie darauf, wird dort
+  nachträglich ein Kreuz, T-Stück oder Winkel eingefügt – auch bei anderer Kanalbreite (der Abzweig bekommt
+  je Richtung die passende Breite); die betroffenen Teile werden neu aufgeteilt und ersetzt.
+- **Gehäuse-Umriss:** Eckpunkte setzen (waagerecht, senkrecht oder 45°), ein Klick auf den Startpunkt oder
+  ein Doppelklick schließt den Umriss. Die Fläche darin wird zu **einem** Gehäuse in genau dieser Form
+  (Rückwand, Wände mit Rastwulst, Deckel mit Rastzungen, Langlöcher im Raster). Kanäle, die an einer geraden
+  Gehäusewand enden, werden dort angeschlossen. Ist das Gehäuse zu groß fürs Druckbett, wird es rot markiert
+  (es wird nicht geteilt).
+- **Platine im Gehäuse:** Vorlage, Drehung, Bolzenhöhe, Befestigung und Bauteilhöhe wie im Teil-Editor. Die
+  Lage sucht das Programm selbst (frei von Wänden, Schrägen und Rastzungen, möglichst wenige wegfallende
+  Verbinder); sie ist im Plan gestrichelt mit den Bolzen eingezeichnet. Passt die Platine nicht, wird das
+  Gehäuse rot und die Begründung angezeigt.
+- Grau: Teile, die schon auf der Platte liegen. Rot: Teile überlappen sich oder passen so nicht.
+
 ## Farbprofile
 
 ![Farbprofile](docs/farben_de.png)
 
 Menü **„Farben“** im Anordnungsfenster: oben das Profil schnell wechseln, darunter **„Farbprofile bearbeiten …“**.
 
-- Je eine Farbe für Lochplatte, Kanal, Winkel, T-Stück, Kreuzung, Gehäuse, Deckel, Verbinder, Verriegelung,
+- Je eine Farbe für Lochplatte, Kanal, Winkel, T-Stück, Kreuzung, Gehäuse, Deckel, Gehäusedeckel, Verbinder,
+  Verriegelung,
   Platinen-Vorschau und Hintergrund. Änderungen sind sofort in allen Fenstern zu sehen; „Abbrechen“ nimmt sie zurück.
 - **„Standard“** sind die gewohnten Farben (blau / orange) und lassen sich nicht überschreiben – geänderte
   Farben mit **„Speichern unter …“** als eigenes Profil sichern. Eigene Profile: Speichern, Löschen,
@@ -178,11 +220,15 @@ wird, ändert sich auch am Bildschirm (und umgekehrt).
 
 - **Laser** am rechten Controller, **Trigger** = klicken. Teil anklicken wählt es, gedrückt halten zieht es
   über die Platte (rastet ein wie mit der Maus).
-- **Menü über der linken Hand** (Stick links drücken: aus/ein), große Schrift, vier Seiten:
+- **Menü über der linken Hand** (Stick links drücken: aus/ein), große Schrift, fünf Seiten:
   - **Bearbeiten:** Schritt ganz/halb, ◀ ▲ ▼ ▶ verschieben, 90° drehen, duplizieren, entfernen, rückgängig.
   - **Neu:** Art, Richtung, Breite, Länge bzw. Abgänge und Tiefe einstellen, „Auf die Platte setzen“.
   - **Zeichnen:** Kanal mit dem Laser direkt auf die Platte zeichnen (Malen/Radieren, Breite, Raster),
     Vorschau in den Farben des Zeichenfensters, „Auf die Lochplatte übernehmen“.
+  - **Planen:** wie das Fenster „Verlauf planen“ – Kanal-Mittellinien und Gehäuse-Umrisse mit dem Trigger
+    setzen (Setzen/Löschen), Breite, Raster, Gehäusetiefe und Platine einstellen, Linie beenden, Punkt
+    zurück, Umriss schließen, „Auf die Lochplatte übernehmen“. Die Vorschau liegt auf der Platte; der
+    Bildschirm zeigt alles mit.
   - **Ansicht:** Deckel abheben, Verbinder ausbauen; Deckel, Verbinder und Lochplatte getrennt ein-/ausblenden; Farbprofil wechseln;
     Wandbefestigung, Originalgröße, zurücksetzen, beenden.
 
@@ -196,7 +242,9 @@ wird, ändert sich auch am Bildschirm (und umgekehrt).
 | X | Lochplatte ein / aus |
 | Y | Verbinder + Abdeckung aus- / einbauen (Verbinder erst 90° drehen, dann herausziehen) |
 | Menü (links) | beenden |
-| Trigger rechts | (Anordnung) im Menü klicken, Teil wählen und ziehen, zeichnen |
+| Trigger rechts | (Anordnung) im Menü klicken, Teil wählen und ziehen, zeichnen, planen |
+
+Solange die Anordnung Teile berechnet, schwebt rechts unten im Blickfeld eine **3D-Sanduhr**.
 
 ## Kommandozeile
 
@@ -280,6 +328,8 @@ Feinmaße (Rastwulst, Zungendicke, Spiel, Langloch-Toleranz) stehen oben in `ska
 | `skadis_gui.py` | Start und Teil-Editor (PySide6 + VTK) |
 | `anordnung.py` | Anordnung auf der Lochplatte (Hauptfenster) |
 | `kanal_zeichnen.py` | Kanalverlauf am Raster zeichnen und in Teile zerlegen |
+| `kanal_plan.py` | Verlauf planen: Mittellinien und Gehäuse-Umrisse, Zerlegung in Teile |
+| `sanduhr.py` | animierte Sanduhr („wird berechnet“) |
 | `vr_ansicht.py` | VR-Ansicht (OpenXR über pyopenxr), eigener Prozess |
 | `vr_menue.py` | Handmenü der VR-Anordnung (Pillow) |
 | `vr_steuerung.py` | Verbindung Anordnung ↔ VR-Ansicht (TCP nur auf 127.0.0.1) |

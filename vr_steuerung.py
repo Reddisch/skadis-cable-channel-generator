@@ -10,11 +10,14 @@ Anordnung -> VR:
     {"typ": "variante", "id", "datei"}                       Netze einer Teil-Variante (u, d, a) + Verbinderlagen
     {"typ": "szene", "teile": [...], "menue": {...}}         Lage, Umriss, Auswahl, Warnungen aller Teile
     {"typ": "zeichnung", ...}                                Vorschau des gezeichneten Kanals
+    {"typ": "plan", ...}                                     Vorschau „Verlauf planen“ (Teile, Gehäuse, Linien)
     {"typ": "meldung", "text"}
 VR -> Anordnung:
     {"cmd": "waehlen", "id"}, {"cmd": "ziehen_start", "id"}, {"cmd": "ziehen", "id", "x", "y"},
     {"cmd": "abgelegt", "id"}, {"cmd": "aktion", "name"}, {"cmd": "neu", "params"},
-    {"cmd": "zeichnen", "art": start|weiter|zeige|ende, "x", "y", "radieren"}, {"cmd": "zeichnen_aktion", "name"}
+    {"cmd": "zeichnen", "art": start|weiter|zeige|ende, "x", "y", "radieren"}, {"cmd": "zeichnen_aktion", "name"},
+    {"cmd": "planen", "art": klick|zeige, "x", "y", "loeschen"}, {"cmd": "planen_aktion", "name"}
+    (Planen: der Laser wirkt wie die Maus im Planfenster – die Klicks gehen an dessen Zeichenfläche)
 Alle Änderungen laufen über dieselben Funktionen wie die Knöpfe im Fenster; der Bildschirm zeigt sie mit.
 """
 
@@ -156,6 +159,7 @@ class VRSteuerung(QtCore.QObject):
             self._schicke({"typ": "farben", "farben": f})
         self._schicke({"typ": "szene", "teile": teile, "menue": self._menue()})
         self._zeichnung_senden()
+        self._plan_senden()
 
     def _menue(self):
         """Inhalt des VR-Menüs, der von der Anordnung kommt."""
@@ -175,9 +179,9 @@ class VRSteuerung(QtCore.QObject):
                 if w:
                     auswahl["warnungen"] += [x.strip() for x in w.split(";") if x.strip()]
         return dict(auswahl=auswahl, schritt=int(a.schritt.currentData()), rueckgaengig=bool(self.verlauf),
-                    rechnet=any(t.variante is None and not t.fehler for t in a.teile),
+                    rechnet=bool(a.angefragt) or any(t.variante is None and not t.fehler for t in a.teile),
                     kappen=a.befestigung.isChecked(), kappen_moeglich=any((p["sp"], p["ze"]) in anordnung.BEFESTIGUNG for p in a.platten),
-                    zeichnen=self._zeichnen_info(), farbprofile=self._farbprofile())
+                    zeichnen=self._zeichnen_info(), planen=self._plan_info(), farbprofile=self._farbprofile())
 
     @staticmethod
     def _farbprofile():
@@ -272,6 +276,10 @@ class VRSteuerung(QtCore.QObject):
             self._zeichnen(c)
         elif cmd == "zeichnen_aktion":
             self._zeichnen_aktion(c.get("name", ""))
+        elif cmd == "planen":
+            self._planen(c)
+        elif cmd == "planen_aktion":
+            self._planen_aktion(c.get("name", ""))
         elif cmd == "farbprofil":
             import farben
             if c.get("name") in farben.namen():
@@ -363,3 +371,179 @@ class VRSteuerung(QtCore.QObject):
         elif name in ("raster_ganz", "raster_halb"):
             z.raster.setCurrentIndex(z.raster.findData(2 if name == "raster_ganz" else 1))
         z.neu_berechnen()
+
+    # ------------------------------------------------------------------ Verlauf planen (kanal_plan.PlanFenster)
+    def _planer(self):
+        a = self.a
+        if a.planer is None:
+            import kanal_plan
+            a.planer = kanal_plan.PlanFenster(a)                # unsichtbar; am Bildschirm über „Verlauf planen …“
+        if not getattr(a.planer, "_vr_meldungen", False):     # Hinweise des Fensters (Statuszeile) auch in VR
+            a.planer._vr_meldungen = True
+            a.planer.statusBar().messageChanged.connect(lambda text: text and self.meldung(text))
+        return a.planer
+
+    def _plan_info(self):
+        pl = self.a.planer
+        if pl is None:
+            return dict(modus="kanal", breite=2, raster=1, tiefe=40, platine=None)
+        import skadis
+        anzahl = {}
+        for t in pl.teile:
+            anzahl[t["art"]] = anzahl.get(t["art"], 0) + 1
+        namen = (("kanal", "Kabelkanal (gerade)"), ("winkel", "Kanal-Winkel"), ("t_stueck", "Kanal-T-Stück"),
+                 ("kreuz", "Kanal-Kreuzung"), ("gehaeuse", "Gehäuse"))
+        teile = ", ".join(f"{anzahl[k]} × {T(text)}" for k, text in namen if k in anzahl)
+        warn = list(dict.fromkeys(pl.gehaeuse_meldungen))
+        if pl.konflikte and not warn:
+            warn.append(T("Rot markierte Teile passen so nicht – anders zeichnen."))
+        p = pl.platine()
+        f = pl.flaeche
+        return dict(modus="gehaeuse" if pl.gehaeuse_modus() else "kanal", breite=pl.breite.value(),
+                    raster=pl.schritt(), tiefe=pl.gehaeuse_tiefe.value(),
+                    platine=T(skadis.PLATINEN[p["vorlage"]][0]) if p else None,
+                    drehung=pl.pl_drehung.currentData(),
+                    zusammenfassung=(T("{n} Teile").format(n=len(pl.teile)) + ": " + teile) if teile else "",
+                    bett=pl.bett_info.text(), warnungen=warn,
+                    ersetzt=len(pl.betroffen), linie_offen=f.start is not None, umriss=len(f.poly),
+                    leer=not (pl.linien or pl.gehaeuse), rueckgaengig=bool(pl.verlauf),
+                    uebernehmen=bool(pl.teile) and not pl.konflikte)
+
+    @staticmethod
+    def _dreiecke(poly):
+        """Einfaches Polygon in Dreiecke zerlegen (Ohren abschneiden) – für die gefüllten Gehäuse in VR."""
+        pts = list(poly)
+        if sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1])) < 0:
+            pts.reverse()
+        out = []
+
+        def kreuz(a, b, c):
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        schutz = 0
+        while len(pts) > 3 and schutz < 1000:
+            schutz += 1
+            for i in range(len(pts)):
+                a, b, c = pts[i - 1], pts[i], pts[(i + 1) % len(pts)]
+                if kreuz(a, b, c) <= 1e-9:
+                    continue
+                if any(kreuz(a, b, q) >= 0 and kreuz(b, c, q) >= 0 and kreuz(c, a, q) >= 0
+                       for q in pts if q not in (a, b, c)):
+                    continue
+                out.append((a, b, c))
+                del pts[i]
+                break
+            else:
+                break
+        if len(pts) == 3:
+            out.append(tuple(pts))
+        return out
+
+    def _plan_senden(self):
+        pl = self.a.planer
+        if pl is None or self.sock is None:
+            return
+        import kanal_plan
+        E = RASTER / 2
+        f = pl.flaeche
+        teile = []
+        for n, t in enumerate(pl.teile):
+            rot = n in pl.konflikte
+            if t["art"] == "gehaeuse":
+                poly = [(x * E, y * E) for x, y in t["poly"]]
+                d = dict(art="gehaeuse", rot=rot, dreiecke=[[list(p) for p in tri] for tri in self._dreiecke(poly)],
+                         umriss=[list(p) for p in poly])
+                if t.get("platine"):
+                    (x0, y0, x1, y1), bolzen = t["platine"]
+                    d["platine"] = [x0, y0, x1, y1]
+                    d["bolzen"] = [list(b) for b in bolzen]
+                teile.append(d)
+            else:
+                teile.append(dict(art=t["art"], rot=rot, form=[[c0 * E, r0 * E, (c1 + 1) * E, (r1 + 1) * E]
+                                                               for c0, r0, c1, r1 in t["form"]]))
+        linien = [[a[0] * E, a[1] * E, b[0] * E, b[1] * E] for (a, b, *_) in pl.linien]
+        ersetzt = [[a[0] * E, a[1] * E, b[0] * E, b[1] * E] for _, segs in pl.betroffen for (a, b, *_) in segs]
+        ziel = f.ziel()
+        gehaeuse = pl.gehaeuse_modus()
+        anfang = (f.poly[-1] if f.poly else None) if gehaeuse else f.start
+        self._schicke({"typ": "plan", "teile": teile, "linien": linien, "ersetzt": ersetzt,
+                       "modus": "gehaeuse" if gehaeuse else "kanal",
+                       "umriss": [[x * E, y * E] for x, y in f.poly],
+                       "anfang": [anfang[0] * E, anfang[1] * E] if anfang is not None else None,
+                       "ziel": [ziel[0] * E, ziel[1] * E] if ziel is not None else None,
+                       "schliessen": bool(gehaeuse and ziel is not None and len(f.poly) >= 2 and
+                                          kanal_plan.richtung_ok(ziel, f.poly[0]))})
+
+    def _maus(self, art, x, y, rechts=False):
+        """Laser auf der Platte (mm) -> Mausereignis der Planfläche, wie ein Klick am Bildschirm."""
+        from PySide6 import QtGui
+        f = self._planer().flaeche
+        pos = f.px(x, y)
+        if art == "zeige":
+            ev = QtGui.QMouseEvent(QtCore.QEvent.MouseMove, pos, pos, QtCore.Qt.NoButton, QtCore.Qt.NoButton,
+                                   QtCore.Qt.NoModifier)
+            f.mouseMoveEvent(ev)
+        else:
+            knopf = QtCore.Qt.RightButton if rechts else QtCore.Qt.LeftButton
+            ev = QtGui.QMouseEvent(QtCore.QEvent.MouseButtonPress, pos, pos, knopf, knopf, QtCore.Qt.NoModifier)
+            f.mousePressEvent(ev)
+
+    def _planen(self, c):
+        pl = self._planer()
+        if c.get("x") is None:
+            if pl.flaeche.maus is not None:
+                pl.flaeche.maus = None
+                self._plan_senden()
+            return
+        x, y = float(c["x"]), float(c["y"])
+        if c.get("art") == "zeige":
+            vorher = pl.flaeche.maus
+            self._maus("zeige", x, y)
+            if pl.flaeche.maus != vorher:
+                self._plan_senden()
+            return
+        self._maus("zeige", x, y)
+        self._maus("klick", x, y, rechts=bool(c.get("loeschen")))
+        self._plan_senden()
+        self.planen()
+
+    def _planen_aktion(self, name):
+        import skadis
+        pl = self._planer()
+        f = pl.flaeche
+        if name == "rueckgaengig":
+            pl.rueckgaengig()
+        elif name == "leeren":
+            pl.leeren()
+        elif name == "uebernehmen":
+            if pl.teile and not pl.konflikte:
+                self._merken()
+                pl.uebernehmen()
+        elif name in ("kanal", "gehaeuse"):
+            (pl.modus_gehaeuse if name == "gehaeuse" else pl.modus_kanal).setChecked(True)
+        elif name in ("breite:+1", "breite:-1"):
+            pl.breite.setValue(pl.breite.value() + (1 if name.endswith("+1") else -1))
+        elif name in ("raster_ganz", "raster_halb"):
+            pl.raster.setCurrentIndex(pl.raster.findData(2 if name == "raster_ganz" else 1))
+        elif name in ("gtiefe:+1", "gtiefe:-1"):
+            pl.gehaeuse_tiefe.setValue(pl.gehaeuse_tiefe.value() + (5 if name.endswith("+1") else -5))
+        elif name in ("platine:+1", "platine:-1"):          # aus -> Vorlagen der Reihe nach -> aus
+            keys = [k for k in skadis.PLATINEN if k != "eigen"]
+            jetzt = pl.pl_vorlage.currentData() if pl.pl_gruppe.isChecked() else None
+            liste = [None] + keys
+            i = liste.index(jetzt) if jetzt in liste else 0
+            neu = liste[(i + (1 if name.endswith("+1") else -1)) % len(liste)]
+            pl.pl_gruppe.setChecked(neu is not None)
+            if neu is not None:
+                pl.pl_vorlage.setCurrentIndex(pl.pl_vorlage.findData(neu))
+        elif name == "drehung":
+            pl.pl_drehung.setCurrentIndex((pl.pl_drehung.currentIndex() + 1) % pl.pl_drehung.count())
+        elif name == "linie_ende":
+            f.start = None
+        elif name == "punkt_zurueck":
+            if f.poly:
+                f.poly.pop()
+        elif name == "umriss_schliessen":
+            if f.poly:
+                f._umriss_schliessen()
+        pl.neu_berechnen()
+        self._plan_senden()
