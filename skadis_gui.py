@@ -914,10 +914,9 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.achsen_widget.SetInteractor(iren)
         self.achsen_widget.SetViewport(0.0, 0.0, 0.14, 0.2)
 
-        self.warte = QtWidgets.QLabel(T("berechne …"), self.vtk)
-        self.warte.setStyleSheet("background: rgba(0,0,0,150); color: white; padding: 6px 12px; border-radius: 4px;")
+        import sanduhr
+        self.warte = sanduhr.Sanduhr(self.vtk, T("wird berechnet …"))
         self.warte.move(12, 12)
-        self.warte.hide()
         self.fehler_hinweis = QtWidgets.QLabel(T("Parameterfehler – Vorschau zeigt den letzten gültigen Stand"), self.vtk)
         self.fehler_hinweis.setStyleSheet("background: rgba(192,57,43,210); color: white; padding: 6px 12px; border-radius: 4px;")
         self.fehler_hinweis.move(12, 48)

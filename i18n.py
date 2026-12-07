@@ -331,6 +331,47 @@ EN = {
     "VR-Anordnung (Spiegel, linkes Auge)": "VR arrangement (mirror, left eye)",
     # --- Kanal zeichnen (kanal_zeichnen.py)
     "Kabelkanal am Skadis-Raster zeichnen": "Draw cable channel on the Skadis grid",
+    # --- Kanalverlauf planen (kanal_plan.py) ---
+    '<b>Bedienung</b><br>Links klicken: Anfang, nächster Klick: Ende der Strecke (nur waagerecht oder senkrecht) – weitere Klicks zeichnen weiter<br>Doppelklick, Esc oder rechts klicken: Linienzug beenden<br>Rechts auf eine Strecke klicken: Strecke löschen<br>Strg + Mausrad: zoomen<br><br>Die Linien sind die Mitte der Kanäle. Wo sie sich treffen, entstehen Winkel, T-Stücke und Kreuzungen; ihre Arme werden so lang, wie das Druckbett erlaubt, der Stoß liegt möglichst mittig.<br><br>Gestrichelte Linien: Mitte vorhandener Kanäle. Trifft eine neue Linie darauf, wird dort ein Kreuz, T-Stück oder Winkel eingefügt – auch bei anderer Breite (der Abzweig bekommt dann je Richtung die passende Breite); die vorhandenen Teile werden neu aufgeteilt.<br><br><b>Gehäuse-Umriss</b><br>Links klicken: Eckpunkte setzen (waagerecht, senkrecht oder 45°)<br>Klick auf den Startpunkt oder Doppelklick: Umriss schließen – die Fläche wird zum Gehäuse<br>Rechts klicken: letzten Punkt zurücknehmen bzw. Gehäuse unter der Maus löschen<br>Kanäle, die an einer geraden Gehäusewand enden, werden dort angeschlossen.<br><br>Grau: Teile, die schon auf der Platte liegen. Rot: Teile überlappen sich oder passen so nicht.':
+        '<b>Controls</b><br>Left click: start, next click: end of the segment (horizontal or vertical only) – further clicks keep drawing<br>Double click, Esc or right click: finish the line<br>Right click on a segment: delete it<br>Ctrl + mouse wheel: zoom<br><br>The lines are the centre of the channels. Where they meet, corners, T-pieces and crossings are created; their arms get as long as the print bed allows, joints lie as close to the middle as possible.<br><br>Dashed lines: centre of existing channels. If a new line meets one, a crossing, T-piece or corner is inserted there – even with a different width (the junction then gets the matching width in each direction); the existing parts are split up anew.<br><br><b>Enclosure outline</b><br>Left click: set corners (horizontal, vertical or 45°)<br>Click on the start point or double click: close the outline – the area becomes an enclosure<br>Right click: remove the last point or delete the enclosure under the mouse<br>Channels ending at a straight enclosure wall are connected there.<br><br>Grey: parts already on the board. Red: parts overlap or do not fit like this.',
+    'Gehäuse-Umriss':
+        'Enclosure outline',
+    'Umriss eines Gehäuses zeichnen: waagerecht, senkrecht oder 45°. Klick auf den Startpunkt oder Doppelklick schließt ihn;\ndie Fläche darin wird zu einem Gehäuse in genau dieser Form (Rückwand, Wände, Deckel).':
+        'Draw the outline of an enclosure: horizontal, vertical or 45°. Clicking the start point or a double click closes it;\nthe area inside becomes an enclosure of exactly this shape (back, walls, lid).',
+    'Aufbautiefe der Gehäuse ohne Deckel (inkl. Rückwand)':
+        'Depth of the enclosures without lid (incl. back wall)',
+    'Gehäusetiefe:':
+        'Enclosure depth:',
+    'Umriss lässt sich so nicht schließen: die letzte Kante muss waagerecht, senkrecht oder 45° zum Startpunkt laufen, und Kanten dürfen sich nicht kreuzen.':
+        'The outline cannot be closed like this: the last edge must run horizontally, vertically or at 45° to the start point, and edges must not cross.',
+    'Gehäuse-Umriss kreuzt sich selbst.':
+        'The enclosure outline crosses itself.',
+    'Gehäuse zu klein für einen Verbinder.':
+        'Enclosure too small for a connector.',
+    'Gehäuse ragt über die Lochplatte.':
+        'Enclosure sticks out over the pegboard.',
+    'Gehäuse passt nicht aufs Druckbett ({b} × {h} mm).':
+        'Enclosure does not fit on the print bed ({b} × {h} mm).',
+    'Gehäuse-Umriss braucht mindestens drei Ecken und eine Fläche.':
+        'An enclosure outline needs at least three corners and an area.',
+    'Gehäuse-Umriss ist an einer Stelle zu schmal.':
+        'The enclosure outline is too narrow at one point.',
+    'Kein Platz für einen Verbinder – Gehäuse-Umriss größer zeichnen.':
+        'No room for a connector – draw the enclosure outline larger.',
+    "Die Berechnung hing erneut – es wird jetzt nur noch auf einem Kern gerechnet (langsamer, aber sicher).":
+        "The calculation hung again – from now on only one core is used (slower, but safe).",
+    "Die Berechnung hing – die Rechenprozesse wurden neu gestartet.":
+        "The calculation hung – the worker processes were restarted.",
+    "{n} vorhandene Teile werden dabei neu aufgeteilt und ersetzt (gestrichelt).":
+        "{n} existing parts are split up anew and replaced (dashed).",
+    "Kanalverlauf planen": "Plan channel route",
+    "Verlauf planen …": "Plan route …",
+    "Öffnet ein Fenster, in dem der ganze Kanalverlauf als Mittellinien gezeichnet wird (nur waagerecht/senkrecht).\nBeim Übernehmen entstehen daraus mit der eingestellten Breite Kanäle, Winkel, T-Stücke und Kreuzungen;\ndie Arme werden so lang, wie das Druckbett erlaubt, der Stoß liegt möglichst mittig.":
+        "Opens a window in which the whole channel route is drawn as centre lines (horizontal/vertical only).\nWhen taken over, the set width turns them into channels, corners, T-pieces and crossings;\nthe arms get as long as the print bed allows, joints lie as close to the middle as possible.",
+    "Erst jetzt wird aus dem Plan mit der eingestellten Kanalbreite ein Satz Teile – sie werden an genau diese Stelle der Anordnung gesetzt.\nDer Plan wird danach geleert (Rückgängig holt ihn zurück).":
+        "Only now is the plan turned into a set of parts with the set channel width – they are placed at exactly this spot of the layout.\nThe plan is cleared afterwards (Undo brings it back).",
+    "Rote Punkte: Bei dieser Breite liegt der Kanal dort nicht auf ganzen Spalten/Zeilen – Raster „halbe Spalte/Zeile“ wählen oder die Linien um ein halbes Feld verschieben.":
+        "Red dots: with this width the channel would not lie on whole columns/rows there – choose the grid “half column/row” or move the lines by half a field.",
     "Kanal": "Channel",
     "Breite des Kanals in Rasterfeldern (je 20 mm) – senkrecht und waagerecht gleich":
         "Width of the channel in grid cells (20 mm each) – the same vertically and horizontally",

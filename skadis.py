@@ -445,7 +445,7 @@ def verbinder_lagen(art, spalten, hoehe, richtung=None, versatz_x=0.0, versatz_y
 
 def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung=False, platte=PLATTE,
             abgang_v=0.0, abgang_h=0.0, versatz_x=0.0, versatz_y=0.0, angeschnitten=False, platine=None,
-            anschluesse=()):
+            anschluesse=(), umriss=None):
     """Unterteil, Deckel, Langloch-Positionen und Außenmaße (B, H, T).
     platine: nur Gehäuse – dict wie PLATINE_STANDARD (Abstandsbolzen für eine Platine auf der Rückwand).
     dx/dy = Lage der Platinenmitte relativ zur Gehäusemitte.
@@ -479,6 +479,8 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
     if art in ABZWEIGE:
         return abzweig(art, spalten, hoehe, tiefe, boden, richtung, kabel, lueftung, platte, abgang_v, abgang_h,
                        versatz, angeschnitten)
+    if art == "gehaeuse" and umriss:
+        return gehaeuse_form(umriss, tiefe, boden, platte, lueftung, versatz, anschluesse)
 
     waende = waende_von(art, richtung)
 
@@ -615,10 +617,12 @@ ANSCHLUSS_SPIEL = 0.3    # Luft rund um ein Kanalende in der Gehäusetasche
 
 def kanal_anschluss(a, B, H, T, boden):
     """Ausschnitte für ein Kanalende an einer Gehäusewand.
-    a = (wand, a_aussen, b_aussen, a_innen, b_innen, einschub, tiefe_kanal, boden_kanal): Spannen entlang der
-    Wand (mm im Gehäuse), einschub = so weit ragt das Kanalende über die Außenkante in die Wand.
+    a = (wand, a_aussen, b_aussen, a_innen, b_innen, einschub, tiefe_kanal, boden_kanal[, c]): Spannen entlang der
+    Wand (mm im Gehäuse), einschub = so weit ragt das Kanalende über die Außenkante in die Wand; c = Lage der
+    Außenfläche der Wand (Gehäuse mit freiem Umriss; sonst 0 bzw. B/H).
     Ergebnis: (Tasche für das Kanalende mit Deckel, Durchgang für die Kabel oder None)."""
-    wand, aa, ba, ai, bi, ein, tk, bk = a
+    wand, aa, ba, ai, bi, ein, tk, bk = a[:8]
+    c = float(a[8]) if len(a) > 8 else {"links": 0.0, "rechts": B, "unten": 0.0, "oben": H}[wand]   # Außenfläche
     s = ANSCHLUSS_SPIEL
     t_tasche = max(float(ein), 0.0) + s                  # ab Außenkante nach innen
     z_oben = float(tk) + DECKEL + s
@@ -628,18 +632,259 @@ def kanal_anschluss(a, B, H, T, boden):
     def kasten(n0, n1, l0, l1, za, ze):
         """Quader: n = quer zur Wand (ab Außenkante nach innen), l = entlang der Wand."""
         if wand == "links":
-            x0, x1, y0, y1 = n0, n1, l0, l1
+            x0, x1, y0, y1 = c + n0, c + n1, l0, l1
         elif wand == "rechts":
-            x0, x1, y0, y1 = B - n1, B - n0, l0, l1
+            x0, x1, y0, y1 = c - n1, c - n0, l0, l1
         elif wand == "unten":
-            x0, x1, y0, y1 = l0, l1, n0, n1
+            x0, x1, y0, y1 = l0, l1, c + n0, c + n1
         else:
-            x0, x1, y0, y1 = l0, l1, H - n1, H - n0
+            x0, x1, y0, y1 = l0, l1, c - n1, c - n0
         return cq.Workplane("XY").box(x1 - x0, y1 - y0, ze - za, centered=False).translate((x0, y0, za))
 
     tasche = kasten(-1.0, t_tasche, aa - s, ba + s, -1.0, z_oben)
     durchgang = kasten(-1.0, innen, ai, bi, z0, z1) if z1 - z0 >= 2.0 and bi - ai >= 2.0 else None
     return tasche, durchgang
+
+
+# --------------------------------------------------------------------------------------
+# Gehäuse mit frei gezeichnetem Umriss (waagerecht, senkrecht, 45°)
+# --------------------------------------------------------------------------------------
+# umriss: Eckpunkte (mm) der gezeichneten Kontur – Rasterlinien, linke untere Ecke des umschließenden Rechtecks
+# = (0, 0). Im Teil liegt die Kontur um TEIL_SPALT/2 tiefer (Teil-Koordinaten = umriss - TEIL_SPALT/2), die
+# Außenwand ist die um TEIL_SPALT/2 nach innen versetzte Kontur – wie bei den anderen Teilen: lückenlos
+# aneinandersetzbar, Langlöcher im 20-mm-Raster der Kontur.
+def _poly_flaeche(poly):
+    return sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1])) / 2
+
+
+def umriss_normal(umriss):
+    """Eckpunkte als float, gegen den Uhrzeigersinn, ohne doppelte und gerade durchlaufende Punkte."""
+    pts = [(float(x), float(y)) for x, y in umriss]
+    if pts and pts[0] == pts[-1]:
+        pts.pop()
+    out = []
+    for p in pts:
+        if not out or (abs(p[0] - out[-1][0]) > 1e-9 or abs(p[1] - out[-1][1]) > 1e-9):
+            out.append(p)
+    geaendert = True
+    while geaendert and len(out) >= 3:
+        geaendert = False
+        for i in range(len(out)):
+            a, b, c = out[i - 1], out[i], out[(i + 1) % len(out)]
+            if abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) < 1e-9:
+                out.pop(i)
+                geaendert = True
+                break
+    if len(out) < 3 or abs(_poly_flaeche(out)) < 1.0:
+        raise ParameterFehler(tr("Gehäuse-Umriss braucht mindestens drei Ecken und eine Fläche."))
+    return out if _poly_flaeche(out) > 0 else out[::-1]
+
+
+def _einwaerts(poly, d):
+    """Polygon (gegen den Uhrzeigersinn) um d nach innen versetzen (scharfe Ecken). None, wenn es dabei
+    umklappt (zu schmal)."""
+    n = len(poly)
+    linien = []
+    for i in range(n):
+        (x0, y0), (x1, y1) = poly[i], poly[(i + 1) % n]
+        lg = math.hypot(x1 - x0, y1 - y0)
+        ax, ay = (x1 - x0) / lg, (y1 - y0) / lg
+        linien.append(((x0 - ay * d, y0 + ax * d), (ax, ay)))       # innen = links der Laufrichtung
+    neu = []
+    for i in range(n):
+        (p, a), (q, b) = linien[i - 1], linien[i]
+        det = a[0] * b[1] - a[1] * b[0]
+        t = ((q[0] - p[0]) * b[1] - (q[1] - p[1]) * b[0]) / det
+        neu.append((p[0] + a[0] * t, p[1] + a[1] * t))
+    for i in range(n):                                               # Kanten dürfen nicht umdrehen
+        (x0, y0), (x1, y1) = poly[i], poly[(i + 1) % n]
+        (u0, v0), (u1, v1) = neu[i], neu[(i + 1) % n]
+        if (x1 - x0) * (u1 - u0) + (y1 - y0) * (v1 - v0) <= 1e-6:
+            return None
+    return neu if _poly_flaeche(neu) > 1.0 else None
+
+
+def _im_poly(poly, x, y):
+    drin = False
+    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            drin = not drin
+    return drin
+
+
+def _abstand_kante(poly, x, y):
+    best = float("inf")
+    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+        dx, dy = x1 - x0, y1 - y0
+        t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)))
+        best = min(best, math.hypot(x - x0 - t * dx, y - y0 - t * dy))
+    return best
+
+
+def form_konturen(umriss):
+    """(Kontur, Außenwand, Innenwand) in Teil-Koordinaten, gegen den Uhrzeigersinn."""
+    kontur = [(x - TEIL_SPALT / 2, y - TEIL_SPALT / 2) for x, y in umriss_normal(umriss)]
+    aussen = _einwaerts(kontur, TEIL_SPALT / 2)
+    innen = _einwaerts(kontur, TEIL_SPALT / 2 + WAND) if aussen else None
+    if not aussen or not innen:
+        raise ParameterFehler(tr("Gehäuse-Umriss ist an einer Stelle zu schmal."))
+    return kontur, aussen, innen
+
+
+def form_masse(umriss):
+    """Außenmaße (B, H) – umschließendes Rechteck der Außenwand ab (0, 0)."""
+    _, aussen, _ = form_konturen(umriss)
+    return max(p[0] for p in aussen), max(p[1] for p in aussen)
+
+
+def form_loecher(umriss, versatz=(0.0, 0.0)):
+    """Langloch-Mitten im Gehäuse mit freiem Umriss – ohne CAD. Raster wie bei allen Teilen (Spalten 20 mm,
+    Löcher einer Spalte 40 mm auseinander, Nachbarspalten um 20 mm versetzt), an der Kontur ausgerichtet; der
+    Freiraum der Abdeckung liegt ganz innerhalb der Wände. Gewählt wird die Lage mit den meisten Löchern,
+    versatz verschiebt sie wie bei loch_versatz()."""
+    kontur, aussen, _ = form_konturen(umriss)
+    rand = WAND + FREI_R
+    x_max = max(p[0] for p in aussen) + RASTER
+    y_max = max(p[1] for p in aussen) + 2 * RASTER
+
+    def gitter(par, fx, fy):
+        pts = []
+        for j in range(-2, int(x_max // RASTER) + 2):
+            for m in range(-3, int(y_max // RASTER) + 2):
+                if (j + m) % 2 != par:
+                    continue
+                x = RASTER / 2 + j * RASTER - TEIL_SPALT / 2 + fx
+                y = RASTER / 2 + m * RASTER - TEIL_SPALT / 2 + fy
+                if _im_poly(aussen, x, y) and _abstand_kante(aussen, x, y) >= rand - 1e-6:
+                    pts.append((round(x, 6), round(y, 6)))
+        return pts
+
+    beste = max(((len(gitter(par, fx, fy)), -par, -fx, -fy) for par in (0, 1) for fx in (0.0, 10.0)
+                 for fy in (0.0, 10.0)))
+    par, fx, fy = -beste[1], -beste[2], -beste[3]
+    hx, hy = versatz
+    return gitter(par, fx + hx, fy + hy)
+
+
+def _an_kante(solid, s, a):
+    """Mit prisma() erzeugtes Teil (Wand-Innenfläche bei x = 0, Raum bei +x, Länge entlang +y) an eine Kante
+    setzen: Anfang s, Laufrichtung a (Einheitsvektor), Innenraum rechts der Laufrichtung."""
+    w = math.degrees(math.atan2(a[1], a[0])) - 90.0
+    return solid.rotate((0, 0, 0), (0, 0, 1), w).translate((s[0], s[1], 0))
+
+
+def _kanten_innen(innen):
+    """Wand-Innenflächen als (Anfang, Richtung, Länge, Innenwinkel am Anfang, am Ende) – im Uhrzeigersinn
+    durchlaufen, damit der Innenraum rechts liegt."""
+    cw = innen[::-1]
+    n = len(cw)
+    kanten = []
+    for i in range(n):
+        p, q = cw[i], cw[(i + 1) % n]
+        lg = math.hypot(q[0] - p[0], q[1] - p[1])
+        kanten.append((p, ((q[0] - p[0]) / lg, (q[1] - p[1]) / lg), lg))
+
+    def winkel(a1, a2):                 # Innenwinkel zwischen ankommender und abgehender Kante (Grad)
+        d = math.degrees(math.atan2(a1[0] * a2[1] - a1[1] * a2[0], a1[0] * a2[0] + a1[1] * a2[1]))
+        return 180.0 + d                # Rechtskurve (konvexe Ecke) < 180
+    out = []
+    for i, (p, a, lg) in enumerate(kanten):
+        out.append((p, a, lg, winkel(kanten[i - 1][1], a), winkel(a, kanten[(i + 1) % n][1])))
+    return out
+
+
+def _eck_abstand(phi):
+    """Abstand der Deckelzungen von einer Ecke mit Innenwinkel phi (Grad)."""
+    if phi >= 179.0:
+        return ZUNGE_RAND + WULST
+    return max(ZUNGE_RAND, ZUNGE_ECK / math.tan(math.radians(phi) / 2))
+
+
+def _poly_koerper(poly, z0, h):
+    return cq.Workplane("XY").workplane(offset=z0).polyline(poly).close().extrude(h)
+
+
+def gehaeuse_form(umriss, tiefe, boden, platte=PLATTE, lueftung=False, versatz=(0.0, 0.0), anschluesse=()):
+    """Gehäuse mit frei gezeichnetem Umriss: (Unterteil, Deckel, Langlöcher, (B, H, T))."""
+    T = tiefe
+    klemm = klemmdicke(platte)
+    _, aussen, innen = form_konturen(umriss)
+    B, H = max(p[0] for p in aussen), max(p[1] for p in aussen)
+
+    unterteil = _ecken_runden(_poly_koerper(aussen, 0, T), RADIUS)
+    unterteil = unterteil.cut(_poly_koerper(innen, boden, T + 1))
+    kanten = _kanten_innen(innen)
+    for p, a, lg, _, _ in kanten:                        # Rastwulste über die ganze Wandlänge
+        unterteil = unterteil.union(_an_kante(prisma(wulst_profil(T), lg), p, a))
+
+    # Hebelkerbe zum Öffnen: außen an der längsten Wand, mittig
+    p, a, lg, _, _ = max(kanten, key=lambda k: k[2])
+    kerbe = cq.Workplane("XY").box(2.0, 10.0, 1.5, centered=False).translate((-WAND - 1.0, lg / 2 - 5.0, T - 1.5))
+    unterteil = unterteil.cut(_an_kante(kerbe, p, a))
+
+    taschen = []
+    for an in anschluesse:
+        tasche, durchgang = kanal_anschluss(an, B, H, T, boden)
+        taschen.append(tasche)
+        unterteil = unterteil.cut(tasche)
+        if durchgang is not None:
+            unterteil = unterteil.cut(durchgang)
+
+    pts = form_loecher(umriss, versatz)
+    if not pts:
+        raise ParameterFehler(tr("Kein Platz für einen Verbinder – Gehäuse-Umriss größer zeichnen."))
+    unterteil = loecher_schneiden(unterteil, pts, boden, klemm)
+
+    # Deckel in derselben Form, Rastzungen an jeder Wand (Abstand zu den Ecken je nach Winkel)
+    deckel = _ecken_runden(_poly_koerper(aussen, T, DECKEL), RADIUS)
+    try:
+        deckel = deckel.faces(">Z").edges().chamfer(DECKEL_FASE)
+    except Exception:  # noqa: BLE001 – sehr kurze Kanten: ohne Fase
+        pass
+    for p, a, lg, w0, w1 in kanten:
+        e0, e1 = _eck_abstand(w0), _eck_abstand(w1)
+        for s0, l in segmente(e0, lg - e1):
+            start = (p[0] + a[0] * s0, p[1] + a[1] * s0)
+            deckel = deckel.union(_an_kante(prisma(zungen_profil(T), l), start, a))
+
+    if lueftung:                                           # Schlitze, soweit sie ganz innen liegen
+        frei = _einwaerts(innen, WULST + SPIEL + ZUNGE + ZUNGE_FASE + 2.0)
+        if frei:
+            xs = [p[0] for p in frei]
+            ys = [p[1] for p in frei]
+            cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+            sl, sb, sa = max(10.0, min((max(ys) - min(ys)) * 0.5, 40.0)), 2.0, 5.0
+            n = int(((max(xs) - min(xs)) * 0.6) // sa)
+            mitten = [(cx + (i - (n - 1) / 2) * sa, cy) for i in range(max(0, n))]
+            mitten = [(x, y) for x, y in mitten
+                      if all(_im_poly(frei, x + dx, y + dy) for dx in (-sb / 2, sb / 2) for dy in (-sl / 2, sl / 2))]
+            if mitten:
+                deckel = deckel.cut(cq.Workplane("XY").workplane(offset=T - 1).pushPoints(mitten)
+                                    .slot2D(sl, sb, angle=90).extrude(DECKEL + 2))
+    for tasche in taschen:
+        deckel = deckel.cut(tasche)
+    return unterteil, deckel, pts, (B, H, T)
+
+
+def form_rechtecke(umriss, schritt=2.0):
+    """Grundriss der Außenwand als Rechtecke (für Überlappungsprüfungen ohne CAD). Waagerechte Streifen von
+    höchstens schritt mm Höhe; an Schrägen reicht jeder Streifen bis zur weitesten Stelle (nach außen gerundet)."""
+    _, aussen, _ = form_konturen(umriss)
+    kanten = list(zip(aussen, aussen[1:] + aussen[:1]))
+    ys = sorted({round(p[1], 6) for p in aussen})
+
+    def schnitte(y):
+        return sorted(ax + (bx - ax) * (y - ay) / (by - ay) for (ax, ay), (bx, by) in kanten if (ay > y) != (by > y))
+    out = []
+    for ya, yb in zip(ys, ys[1:]):
+        schraeg = any(ax != bx and min(ay, by) < yb - 1e-9 and max(ay, by) > ya + 1e-9 for (ax, ay), (bx, by) in kanten)
+        n = max(1, math.ceil((yb - ya) / schritt)) if schraeg else 1
+        for k in range(n):
+            y0, y1 = ya + (yb - ya) * k / n, ya + (yb - ya) * (k + 1) / n
+            unten, oben = schnitte(y0 + 1e-7), schnitte(y1 - 1e-7)      # im Streifen keine Ecken -> gleich viele
+            for m in range(0, min(len(unten), len(oben)) - 1, 2):
+                out.append((min(unten[m], oben[m]), y0, max(unten[m + 1], oben[m + 1]), y1))
+    return out
 
 
 # --------------------------------------------------------------------------------------
@@ -881,10 +1126,32 @@ def _in(rechtecke, x, y):
     return any(r[0] < x < r[2] and r[1] < y < r[3] for r in rechtecke)
 
 
+def abgang_paar(wert):
+    """Abgangslänge als Paar: senkrecht (unten, oben), waagerecht (links, rechts). Eine Zahl gilt für beide Seiten,
+    eine Liste/ein Tupel gibt jeder Seite ihre eigene Länge (Teile aus dem Kanalplan)."""
+    if isinstance(wert, (list, tuple)):
+        return float(wert[0]), float(wert[1])
+    return float(wert), float(wert)
+
+
+def abgang_wert(a, b):
+    """Gegenstück zu abgang_paar: gleiche Längen als eine Zahl, sonst als Liste [a, b]."""
+    a, b = round(float(a), 3), round(float(b), 3)
+    return a if a == b else [a, b]
+
+
+def abgang_text(wert):
+    a, b = abgang_paar(wert)
+    return f"{a:g}" if a == b else f"{a:g}-{b:g}"
+
+
 def abzweig_layout(art, richtung, spalten, H, lv, lh):
+    """lv / lh: Länge der senkrechten / waagerechten Abgänge – Zahl (beide Seiten gleich) oder Paar
+    (unten, oben) bzw. (links, rechts)."""
     if art not in ABZWEIGE:
         raise ValueError(art)
-    if lv < 0 or lh < 0:
+    (lu, lo), (ll, lr) = abgang_paar(lv), abgang_paar(lh)
+    if min(lu, lo, ll, lr) < 0:
         raise ParameterFehler(tr("Länge der Abgänge darf nicht negativ sein."))
     if H < 2 * WAND + 4:
         raise ParameterFehler(tr("Breite des waagerechten Abgangs (Höhe) zu klein."))
@@ -892,18 +1159,18 @@ def abzweig_layout(art, richtung, spalten, H, lv, lh):
     z = zugabe_x()
     e = ueberstand()       # waagerechter Abgang ragt oben/unten so weit über das Raster (wie ein waagerechter Kanal)
     br = spalten * RASTER - TEIL_SPALT
-    xa = -lh if "links" in offen else -z
-    xb = br + lh if "rechts" in offen else br + z
+    xa = -ll if "links" in offen else -z
+    xb = br + lr if "rechts" in offen else br + z
     aussen = [(xa, -e, xb, H + e)]
-    if "unten" in offen and lv > 0:
-        aussen.append((-z, -lv, br + z, 0.0))
-    if "oben" in offen and lv > 0:
-        aussen.append((-z, H, br + z, H + lv))
+    if "unten" in offen and lu > 0:
+        aussen.append((-z, -lu, br + z, 0.0))
+    if "oben" in offen and lo > 0:
+        aussen.append((-z, H, br + z, H + lo))
     hohl = [
         (xa - 1 if "links" in offen else -z + WAND, -e + WAND, xb + 1 if "rechts" in offen else br + z - WAND,
          H + e - WAND),
-        (-z + WAND, min(-lv, -e) - 1 if "unten" in offen else -e + WAND, br + z - WAND,
-         max(H + lv, H + e) + 1 if "oben" in offen else H + e - WAND),
+        (-z + WAND, min(-lu, -e) - 1 if "unten" in offen else -e + WAND, br + z - WAND,
+         max(H + lo, H + e) + 1 if "oben" in offen else H + e - WAND),
     ]
     xs = sorted({round(v, 6) for r in aussen + hohl for v in (r[0], r[2])})
     ys = sorted({round(v, 6) for r in aussen + hohl for v in (r[1], r[3])})
@@ -1309,7 +1576,7 @@ def auto_name(art, spalten, hoehe, tiefe, richtung=None, abgang_v=0.0, abgang_h=
               angeschnitten=False, platine=None):
     n = f"{art}_{spalten}sp_{hoehe:g}h_{tiefe:g}t"
     if art in ABZWEIGE:
-        n += f"_L{abgang_v:g}x{abgang_h:g}"
+        n += f"_L{abgang_text(abgang_v)}x{abgang_text(abgang_h)}"
     n += f"_{richtung}" if richtung else ""
     if loch_versatz(versatz_x, versatz_y) != (0.0, 0.0):
         n += f"_versatz{versatz_x:+g}x{versatz_y:+g}"

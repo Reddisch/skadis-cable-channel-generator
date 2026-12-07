@@ -24,6 +24,8 @@ import os
 import queue
 import sys
 import tempfile
+import threading
+import time
 import traceback
 
 import numpy as np
@@ -357,6 +359,8 @@ def pschluessel(p):
 def grundriss(p):
     """Umriss des Teils (Rechtecke, Ecke links unten des Teils = 0,0) – ohne CAD."""
     try:
+        if p.get("umriss"):                       # Gehäuse mit frei gezeichnetem Umriss
+            return skadis.form_rechtecke(p["umriss"])
         if p["art"] in skadis.ABZWEIGE:
             lay = skadis.abzweig_layout(p["art"], p["richtung"], p["spalten"], p["hoehe"], p["abgang_v"], p["abgang_h"])
             x0, y0 = lay["bbox"][:2]
@@ -408,6 +412,8 @@ EINSCHUB_LUECKE = 0.5                 # so weit darf es davor enden und gilt tro
 def anschluss_an(gehaeuse, gx, gy, kanal, kx, ky):
     """Kanalenden von kanal (Lage kx/ky), die an eine Wand des Gehäuses (Lage gx/gy) stoßen –
     als Parameter für skadis.kanal_anschluss (Gehäuse-Koordinaten)."""
+    if gehaeuse.get("umriss"):
+        return _anschluss_form(gehaeuse, gx, gy, kanal, kx, ky)
     r = grundriss(gehaeuse)
     if not r:
         return []
@@ -430,6 +436,42 @@ def anschluss_an(gehaeuse, gx, gy, kanal, kx, ky):
             continue                                  # Kanal passt nicht ganz an diese Wand
         out.append([wand] + [round(v, 3) for v in (aa, ba, ai, bi, max(ein, 0.0))] +
                    [float(kanal.get("tiefe", 25.0)), float(kanal.get("boden", 2.0))])
+    return out
+
+
+def _anschluss_form(gehaeuse, gx, gy, kanal, kx, ky):
+    """Wie anschluss_an für ein Gehäuse mit frei gezeichnetem Umriss: Kanalenden an waagerechten/senkrechten
+    Wänden (an Schrägen gibt es keinen Anschluss)."""
+    try:
+        _, aussen, _ = skadis.form_konturen(gehaeuse["umriss"])
+    except skadis.ParameterFehler:
+        return []
+    W = skadis.WAND
+    out = []
+    for seite, n, aa, ba, ai, bi in kanal_enden(kanal):
+        wand = GEGENUEBER[seite]
+        quer = seite in ("oben", "unten")                     # Stirnfläche liegt waagerecht
+        n = n + (ky - gy if quer else kx - gx)
+        d = kx - gx if quer else ky - gy
+        aa, ba, ai, bi = aa + d, ba + d, ai + d, bi + d
+        for (x0, y0), (x1, y1) in zip(aussen, aussen[1:] + aussen[:1]):
+            # Wandtyp der Kante (Außenwand gegen den Uhrzeigersinn: Innenraum links der Laufrichtung)
+            if abs(y0 - y1) < 1e-6 and quer:
+                typ, c, l0, l1 = ("unten" if x1 > x0 else "oben"), y0, min(x0, x1), max(x0, x1)
+            elif abs(x0 - x1) < 1e-6 and not quer:
+                typ, c, l0, l1 = ("rechts" if y1 > y0 else "links"), x0, min(y0, y1), max(y0, y1)
+            else:
+                continue
+            if typ != wand:
+                continue
+            ein = n - c if wand in ("links", "unten") else c - n
+            if not -EINSCHUB_LUECKE <= ein <= EINSCHUB_MAX:
+                continue
+            if ai < l0 + W - 0.01 or bi > l1 - W + 0.01 or aa < l0 - 0.5 or ba > l1 + 0.5:
+                continue
+            out.append([wand] + [round(v, 3) for v in (aa, ba, ai, bi, max(ein, 0.0))] +
+                       [float(kanal.get("tiefe", 25.0)), float(kanal.get("boden", 2.0)), round(c, 3)])
+            break
     return out
 
 
@@ -459,7 +501,16 @@ def gedreht(p, uzs=True):
         p["richtung"] = next(r for r in skadis.RICHTUNGEN["winkel"] if set(r.split("_")) == neu)
     elif art == "t_stueck":
         p["richtung"] = seite[p["richtung"]]
-    p["abgang_v"], p["abgang_h"] = p.get("abgang_h", 0.0), p.get("abgang_v", 0.0)
+    # Abgänge drehen mit: (unten, oben) / (links, rechts) – im UZS wird links -> oben, unten -> links usw.
+    (lu, lo), (ll, lr) = skadis.abgang_paar(p.get("abgang_v", 0.0)), skadis.abgang_paar(p.get("abgang_h", 0.0))
+    if uzs:
+        p["abgang_v"], p["abgang_h"] = skadis.abgang_wert(lr, ll), skadis.abgang_wert(lu, lo)
+    else:
+        p["abgang_v"], p["abgang_h"] = skadis.abgang_wert(ll, lr), skadis.abgang_wert(lo, lu)
+    if p.get("umriss"):                              # Umriss drehen, wieder ab (0, 0)
+        pts = [(y, -x) if uzs else (-y, x) for x, y in p["umriss"]]
+        mx, my = min(q[0] for q in pts), min(q[1] for q in pts)
+        p["umriss"] = [[round(x - mx, 3), round(y - my, 3)] for x, y in pts]
     if p.get("platine"):                             # Platine dreht mit (Drehung zählt gegen den Uhrzeigersinn)
         pl = p["platine"]
         dx, dy = pl.get("dx", 0.0), pl.get("dy", 0.0)
@@ -483,6 +534,8 @@ def teil_name(p, hx=0.0, hy=0.0):
     vx, vy = (v + 0.0 for v in gui.kanonischer_versatz(-hx, -hy))       # + 0.0: kein „-0“ im Namen
     n = skadis.auto_name(p["art"], p["spalten"], p["hoehe"], p["tiefe"], p["richtung"], p["abgang_v"],
                          p["abgang_h"], vx, vy, p.get("angeschnitten", False), p.get("platine"))
+    if p.get("umriss"):                       # Gehäuse mit frei gezeichnetem Umriss
+        n += "_form-" + hashlib.sha1(json.dumps(p["umriss"]).encode()).hexdigest()[:5]
     if p.get("anschluesse"):                  # Gehäuse mit Kanalanschlüssen: eigener Name je Ausschnitt-Satz
         n += f"_anschl{len(p['anschluesse'])}-" + hashlib.sha1(
             json.dumps(p["anschluesse"]).encode()).hexdigest()[:5]
@@ -528,28 +581,136 @@ def berechne(p, hx, hy):
     return erg
 
 
+def _berechne_im_prozess(p, hx, hy, sprache):
+    """Einstieg für die Arbeitsprozesse: Sprache wie im Hauptprogramm (Fehlermeldungen), dann rechnen."""
+    i18n.set_language(sprache)
+    return berechne(p, hx, hy)
+
+
+def anzahl_prozesse():
+    """So viele Teile werden gleichzeitig berechnet: etwa ein Prozess je echtem Kern (logische Kerne / 2),
+    höchstens 8 – jeder Prozess braucht einige 100 MB Speicher."""
+    return max(1, min(8, (os.cpu_count() or 2) // 2))
+
+
+WAECHTER_S = 120     # so lange ohne ein einziges Ergebnis (bei offenen Aufträgen) gelten die Prozesse als hängend
+
+
 class Rechenknecht(QtCore.QThread):
-    """Berechnet Teil-Varianten nacheinander im Hintergrund."""
+    """Berechnet Teil-Varianten im Hintergrund – mehrere gleichzeitig in eigenen Prozessen (OpenCascade rechnet
+    in Threads nicht parallel). Klappt das nicht (z. B. Prozess abgestürzt), wird im Thread weitergerechnet.
+
+    Wächter: Kommt WAECHTER_S lang kein Ergebnis zurück, obwohl Aufträge offen sind, werden die Prozesse beendet
+    und die offenen Aufträge neu verteilt; beim zweiten Mal wird für den Rest der Sitzung im Thread gerechnet
+    (ein Kern, wie früher). Verspätete Ergebnisse der alten Prozesse werden verworfen."""
     fertig = QtCore.Signal(object, object)
+    hinweis = QtCore.Signal(str)
 
     def __init__(self):
         super().__init__()
         self.auftraege = queue.Queue()
+        self.pool = None
+        self.offen = {}                  # Nr -> Auftrag (vkey, params, hx, hy), im Prozess-Pool unterwegs
+        self.nr = 0
+        self.sperre = threading.Lock()
+        self.fortschritt = time.monotonic()  # letztes Ergebnis bzw. Beginn der Arbeit
+        self.neustarts = 0
+        self.nur_thread = False
 
     def auftrag(self, vkey, params, hx, hy):
         self.auftraege.put((vkey, params, hx, hy))
 
+    def _pool_beenden(self):
+        pool, self.pool = self.pool, None
+        if pool is None:
+            return
+        for proz in list((getattr(pool, "_processes", None) or {}).values()):
+            try:
+                proz.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            pool.shutdown(wait=False, cancel_futures=True)
+        except Exception:  # noqa: BLE001
+            pass
+
     def stoppen(self):
         self.auftraege.put(None)
         self.wait(30000)
+        self._pool_beenden()              # laufende Berechnungen nicht abwarten
+
+    def _pool(self):
+        if self.pool is None and not self.nur_thread and anzahl_prozesse() > 1:
+            try:
+                import multiprocessing
+                from concurrent.futures import ProcessPoolExecutor
+                self.pool = ProcessPoolExecutor(anzahl_prozesse(), mp_context=multiprocessing.get_context("spawn"))
+            except Exception:  # noqa: BLE001
+                self.pool = None
+        return self.pool
+
+    def _erledigt(self, nr, zukunft):
+        with self.sperre:
+            job = self.offen.pop(nr, None)
+            if job is not None:
+                self.fortschritt = time.monotonic()
+        if job is None:                   # vom Wächter schon neu vergeben: verspätetes Ergebnis verwerfen
+            return
+        try:
+            erg = zukunft.result()
+        except Exception:  # noqa: BLE001 – Prozess weg o. Ä.: hier rechnen
+            erg = berechne(*job[1:])
+        self.fertig.emit(job[0], erg)
+
+    def _abschicken(self, job):
+        vkey, p, hx, hy = job
+        pool = self._pool()
+        if pool is not None:
+            with self.sperre:
+                self.nr += 1
+                nr = self.nr
+                if not self.offen:
+                    self.fortschritt = time.monotonic()
+                self.offen[nr] = job
+            try:
+                z = pool.submit(_berechne_im_prozess, p, hx, hy, i18n.LANG)
+                z.add_done_callback(lambda z, nr=nr: self._erledigt(nr, z))
+                return
+            except Exception:  # noqa: BLE001 – Pool kaputt: diesen Auftrag hier rechnen
+                with self.sperre:
+                    self.offen.pop(nr, None)
+                self.pool = None
+        self.fertig.emit(vkey, berechne(p, hx, hy))
+
+    def _waechter(self):
+        with self.sperre:
+            if not self.offen or time.monotonic() - self.fortschritt < WAECHTER_S:
+                return
+            haengend = list(self.offen.values())
+            self.offen.clear()
+            self.fortschritt = time.monotonic()
+        self._pool_beenden()
+        self.neustarts += 1
+        if self.neustarts >= 2:
+            self.nur_thread = True
+            self.hinweis.emit(T("Die Berechnung hing erneut – es wird jetzt nur noch auf einem Kern gerechnet "
+                                "(langsamer, aber sicher)."))
+        else:
+            self.hinweis.emit(T("Die Berechnung hing – die Rechenprozesse wurden neu gestartet."))
+        for job in haengend:
+            self._abschicken(job)
 
     def run(self):
         while True:
-            job = self.auftraege.get()
+            try:
+                job = self.auftraege.get(timeout=5)
+            except queue.Empty:
+                self._waechter()
+                continue
             if job is None:
                 return
-            vkey, p, hx, hy = job
-            self.fertig.emit(vkey, berechne(p, hx, hy))
+            self._abschicken(job)
+            self._waechter()
 
 
 class Teil:
@@ -645,6 +806,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         super().__init__()
         self.editor = None          # Teil-Editor (skadis_gui.Hauptfenster), wird bei Bedarf geöffnet
         self.zeichner = None        # Fenster „Kanal zeichnen“
+        self.planer = None          # Fenster „Kanalverlauf planen“
         self.settings = QtCore.QSettings("SkadisGenerator", "Anordnung")
         self.setWindowTitle(T("Skadis Kabelkanal & Gehäuse – Generator"))
         self.resize(1400, 900)
@@ -662,6 +824,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.vr = None
         self.knecht = Rechenknecht()
         self.knecht.fertig.connect(self._variante_fertig)
+        self.knecht.hinweis.connect(lambda text: self.statusBar().showMessage(text, 20000))
         self.knecht.start()
 
         split = QtWidgets.QSplitter()
@@ -752,8 +915,16 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         zeichnen.setToolTip(T("Öffnet ein Fenster mit der Lochplatte, auf der die Form eines Kabelkanals am Raster "
                               "zusammengeklickt wird.\nDaraus werden Kanäle, Winkel, T-Stücke und Kreuzungen."))
         zeichnen.clicked.connect(self.zeichner_oeffnen)
+        planen = QtWidgets.QPushButton(T("Verlauf planen …"))
+        planen.setMinimumHeight(34)
+        planen.setToolTip(T("Öffnet ein Fenster, in dem der ganze Kanalverlauf als Mittellinien gezeichnet wird "
+                            "(nur waagerecht/senkrecht).\nBeim Übernehmen entstehen daraus mit der eingestellten "
+                            "Breite Kanäle, Winkel, T-Stücke und Kreuzungen;\ndie Arme werden so lang, wie das "
+                            "Druckbett erlaubt, der Stoß liegt möglichst mittig."))
+        planen.clicked.connect(self.planer_oeffnen)
         neu_zeile.addWidget(editor)
         neu_zeile.addWidget(zeichnen)
+        neu_zeile.addWidget(planen)
         l2.addLayout(neu_zeile)
         self.liste = QtWidgets.QListWidget()
         self.liste.setWordWrap(True)
@@ -881,10 +1052,9 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
                           (QtCore.Qt.SHIFT | QtCore.Qt.Key_R, lambda: self.drehen(False))):
             QtGui.QShortcut(QtGui.QKeySequence(taste), self.vtk, fn, context=QtCore.Qt.WidgetShortcut)
         QtGui.QShortcut(QtGui.QKeySequence("Ctrl+D"), self, self.duplizieren)
-        self.warte = QtWidgets.QLabel(T("berechne …"), self.vtk)
-        self.warte.setStyleSheet("background: rgba(0,0,0,150); color: white; padding: 6px 12px; border-radius: 4px;")
+        import sanduhr
+        self.warte = sanduhr.Sanduhr(self.vtk, T("wird berechnet …"))
         self.warte.move(12, 12)
-        self.warte.hide()
         return w
 
     def showEvent(self, e):
@@ -1057,9 +1227,10 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.ren.AddActor(self.platte_actor)
         self.loecher = verbund_loecher(self.platten)
         self._platte_info()
-        if self.zeichner is not None:             # Zeichenfläche an die neue Plattengröße anpassen
-            self.zeichner.flaeche.groesse_neu()
-            self.zeichner.neu_berechnen()
+        for fenster in (self.zeichner, self.planer):   # Zeichenflächen an die neue Plattengröße anpassen
+            if fenster is not None:
+                fenster.flaeche.groesse_neu()
+                fenster.neu_berechnen()
         self._pruefen()
         self._render()
 
@@ -1097,6 +1268,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             self.vtk.GetRenderWindow().Render()
         if self.zeichner is not None and self.zeichner.isVisible():
             self.zeichner.flaeche.update()        # graue Umrisse der vorhandenen Teile
+        if self.planer is not None and self.planer.isVisible():
+            self.planer.neu_berechnen()           # vorhandene Teile fließen in den Plan ein
         self.vr_planen()
 
     def vr_planen(self):
@@ -1138,6 +1311,15 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.zeichner.show()
         self.zeichner.raise_()
         self.zeichner.activateWindow()
+
+    def planer_oeffnen(self):
+        if self.planer is None:
+            import kanal_plan
+            self.planer = kanal_plan.PlanFenster(self)
+        self.planer.show()
+        self.planer.sanduhr.setVisible(bool(self.angefragt))
+        self.planer.raise_()
+        self.planer.activateWindow()
 
     def _sprachmenue(self):
         menue = self.menuBar().addMenu(T("Sprache / Language"))
@@ -1308,8 +1490,13 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             return
         self.angefragt.add(vkey)
         self.knecht.auftrag(vkey, params, vkey[1], vkey[2])
-        self.warte.show()
-        self.warte.adjustSize()
+        self._warte_zeigen(True)
+
+    def _warte_zeigen(self, an):
+        """Sanduhr über der 3D-Ansicht – und im Planfenster, solange die Anordnung Teile berechnet."""
+        self.warte.setVisible(an)
+        if self.planer is not None:
+            self.planer.sanduhr.setVisible(an and self.planer.isVisible())
 
     def _variante_fertig(self, vkey, daten):
         self.angefragt.discard(vkey)
@@ -1338,7 +1525,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             if t.pkey == pkey:
                 self._variante_pruefen(t)
         if not self.angefragt:
-            self.warte.hide()
+            self._warte_zeigen(False)
         self._pruefen()
         self._liste_neu()
         self._info()
@@ -1943,6 +2130,8 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             self.editor.close()
         if self.zeichner is not None:
             self.zeichner.close()
+        if self.planer is not None:
+            self.planer.close()
         self._vr_beenden()
         self.settings.setValue("spalten", self.p_spalten.value())
         self.settings.setValue("zeilen", self.p_zeilen.value())

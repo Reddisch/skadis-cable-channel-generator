@@ -413,7 +413,8 @@ def anzahl_text(halbe):
 # Zeichenfläche
 # --------------------------------------------------------------------------------------
 FARBEN = {"kanal": QtGui.QColor(77, 140, 217), "winkel": QtGui.QColor(235, 160, 64),
-          "t_stueck": QtGui.QColor(225, 120, 60), "kreuz": QtGui.QColor(200, 90, 150)}
+          "t_stueck": QtGui.QColor(225, 120, 60), "kreuz": QtGui.QColor(200, 90, 150),
+          "gehaeuse": QtGui.QColor(90, 175, 120)}
 ROT = QtGui.QColor(230, 80, 70)
 
 
@@ -600,7 +601,11 @@ class Flaeche(QtWidgets.QWidget):
             p.drawPath(self._umriss([self.feld_rect(*r).adjusted(1.5, 1.5, -1.5, -1.5) for r in t["form"]]))
             p.setPen(QtGui.QColor(25, 25, 30))
             p.drawText(self.feld_rect(*t["kern"]), QtCore.Qt.AlignCenter, self.beschriftung(t))
-        # Mittellinie
+        self.zeichne_eingabe(p, B)
+        p.end()
+
+    def zeichne_eingabe(self, p, B):
+        """Gezeichnete Mittellinie und Block unter der Maus."""
         p.setPen(QtCore.Qt.NoPen)
         p.setBrush(QtGui.QColor(30, 30, 35, 160))
         for i, j in self.f.zellen:
@@ -611,7 +616,6 @@ class Flaeche(QtWidgets.QWidget):
             p.setPen(QtGui.QPen(QtGui.QColor(40, 120, 220), 2, QtCore.Qt.DashLine))
             p.setBrush(QtCore.Qt.NoBrush)
             p.drawRect(self.feld_rect(i, j - B + 1, i + B - 1, j))
-        p.end()
 
     @staticmethod
     def beschriftung(t):
@@ -627,11 +631,20 @@ class Flaeche(QtWidgets.QWidget):
 # Fenster
 # --------------------------------------------------------------------------------------
 class ZeichenFenster(QtWidgets.QMainWindow):
+    EINSTELLUNGEN = "Zeichnen"                 # Name der QSettings-Gruppe
+    FLAECHE = Flaeche
+    TITEL = "Kabelkanal am Skadis-Raster zeichnen"
+    VR = True                                  # die VR-Ansicht zeigt dieses Fenster (Kanal in VR zeichnen)
+    HILFE = ("<b>Bedienung</b><br>Links klicken / ziehen: Kanal zeichnen<br>"
+             "Rechts klicken / ziehen: radieren<br>Umschalt + Klick: gerade Linie vom letzten "
+             "Punkt<br>Strg + Mausrad: zoomen<br><br>Grau: Teile, die schon auf der Platte "
+             "liegen. Rot: Teile überlappen sich oder sind zu kurz.")
+
     def __init__(self, anordnung):
         super().__init__()
         self.a = anordnung
-        self.settings = QtCore.QSettings("SkadisGenerator", "Zeichnen")
-        self.setWindowTitle(T("Kabelkanal am Skadis-Raster zeichnen"))
+        self.settings = QtCore.QSettings("SkadisGenerator", self.EINSTELLUNGEN)
+        self.setWindowTitle(T(self.TITEL))
         self.resize(1250, 850)
         self.zellen = set()
         self.verlauf = []
@@ -710,20 +723,20 @@ class ZeichenFenster(QtWidgets.QMainWindow):
                                             "danach geleert (Rückgängig holt sie zurück)."))
         self.uebernehmen_knopf.clicked.connect(self.uebernehmen)
         lay.addWidget(self.uebernehmen_knopf)
-        hilfe = QtWidgets.QLabel(T("<b>Bedienung</b><br>Links klicken / ziehen: Kanal zeichnen<br>"
-                                   "Rechts klicken / ziehen: radieren<br>Umschalt + Klick: gerade Linie vom letzten "
-                                   "Punkt<br>Strg + Mausrad: zoomen<br><br>Grau: Teile, die schon auf der Platte "
-                                   "liegen. Rot: Teile überlappen sich oder sind zu kurz."))
+        hilfe = QtWidgets.QLabel(T(self.HILFE))
         hilfe.setWordWrap(True)
         hilfe.setStyleSheet("color: gray")
         lay.addWidget(hilfe)
         lay.addStretch(1)
         links.setMinimumWidth(300)
 
-        self.flaeche = Flaeche(self)
+        self.flaeche = self.FLAECHE(self)
         self.scroll = QtWidgets.QScrollArea()
         self.scroll.setWidget(self.flaeche)
         self.scroll.setAlignment(QtCore.Qt.AlignCenter)
+        import sanduhr
+        self.sanduhr = sanduhr.Sanduhr(self.scroll.viewport(), T("wird berechnet …"))
+        self.sanduhr.move(12, 12)
         split = QtWidgets.QSplitter()
         split.addWidget(links)
         split.addWidget(self.scroll)
@@ -741,10 +754,7 @@ class ZeichenFenster(QtWidgets.QMainWindow):
         self.bett_t.setValue(int(s.value("bett_tiefe", 256)))
         self.diagonal.setChecked(s.value("diagonal", "true") == "true")
         self._bett_gewaehlt()
-        try:
-            self.zellen = {tuple(c) for c in json.loads(s.value("punkte", "[]") or "[]")}
-        except (ValueError, TypeError):
-            self.zellen = set()
+        self.daten_laden(s)
         for w in (self.breite, self.bett_b, self.bett_t):
             w.valueChanged.connect(self.neu_berechnen)
         self.diagonal.toggled.connect(self.neu_berechnen)
@@ -805,27 +815,45 @@ class ZeichenFenster(QtWidgets.QMainWindow):
             out.append([(x0 + t.x, y0 + t.y, x1 + t.x, y1 + t.y) for x0, y0, x1, y1 in anordnung.grundriss(t.params)])
         return out
 
+    # Zustand der Zeichnung (in abgeleiteten Fenstern anders)
+    def daten_laden(self, s):
+        try:
+            self.zellen = {tuple(c) for c in json.loads(s.value("punkte", "[]") or "[]")}
+        except (ValueError, TypeError):
+            self.zellen = set()
+
+    def daten_speichern(self, s):
+        s.setValue("punkte", json.dumps(sorted(self.zellen)))
+
+    def zustand(self):
+        return set(self.zellen)
+
+    def zustand_setzen(self, z):
+        self.zellen = set(z) if z else set()
+
+    def zerlegen(self, gerade, abzweig):
+        return zerlegen(self.zellen, self.breite.value(), gerade, self.schritt(), self.platte_groesse(), abzweig)
+
     def merken(self):
-        self.verlauf.append(set(self.zellen))
+        self.verlauf.append(self.zustand())
         del self.verlauf[:-100]
 
     def rueckgaengig(self):
         if self.verlauf:
-            self.zellen = self.verlauf.pop()
+            self.zustand_setzen(self.verlauf.pop())
             self.neu_berechnen()
 
     def leeren(self):
-        if self.zellen:
+        if self.zustand():
             self.merken()
-            self.zellen = set()
+            self.zustand_setzen(None)
             self.neu_berechnen()
 
     def neu_berechnen(self, *_):
         gerade, abzweig = self.groessen()
         self.bett_info.setText(T("Gerade Stücke bis {g} Felder ({mm} mm), Winkel/T-Stücke/Kreuzungen bis {a} × {a} "
                                  "Felder").format(g=gerade, mm=gerade * int(RASTER), a=anzahl_text(int(2 * abzweig))))
-        self.teile, self.konflikte = zerlegen(self.zellen, self.breite.value(), gerade, self.schritt(),
-                                              self.platte_groesse(), abzweig)
+        self.teile, self.konflikte = self.zerlegen(gerade, abzweig)
         import anordnung
         auf_kappe = {n for n, t in enumerate(self.teile)
                      if anordnung.auf_kappe([(c0 * E, r0 * E, (c1 + 1) * E, (r1 + 1) * E) for c0, r0, c1, r1 in t["form"]],
@@ -841,7 +869,7 @@ class ZeichenFenster(QtWidgets.QMainWindow):
         for t in self.teile:
             anzahl[t["art"]] = anzahl.get(t["art"], 0) + 1
         namen = (("kanal", "Kabelkanal (gerade)"), ("winkel", "Kanal-Winkel"), ("t_stueck", "Kanal-T-Stück"),
-                 ("kreuz", "Kanal-Kreuzung"))
+                 ("kreuz", "Kanal-Kreuzung"), ("gehaeuse", "Gehäuse"))
         zeilen = [f"{anzahl[a]} × {T(text)}" for a, text in namen if a in anzahl]
         if not zeilen:
             text = T("Noch nichts gezeichnet.")
@@ -857,7 +885,7 @@ class ZeichenFenster(QtWidgets.QMainWindow):
         self.info.setText(text)
         self.uebernehmen_knopf.setEnabled(bool(self.teile) and not self.konflikte)
         self.flaeche.update()
-        planen = getattr(self.a, "vr_planen", None)          # VR-Ansicht auf den neuen Stand bringen
+        planen = getattr(self.a, "vr_planen", None) if self.VR else None    # VR-Ansicht auf neuen Stand
         if planen is not None:
             planen()
 
@@ -866,14 +894,19 @@ class ZeichenFenster(QtWidgets.QMainWindow):
             return
         liste = []
         for t in self.teile:
-            p = {k: t[k] for k in ("art", "richtung", "spalten", "hoehe", "abgang_v", "abgang_h")}
-            p["tiefe"] = self.tiefe.value()
+            p = self.params_fuer(t)
             c0, r0, c1, r1 = t["rect"]
             liste.append((p, ((c0 + c1 + 1) * E / 2, (r0 + r1 + 1) * E / 2)))
         self.a.aus_zeichnung(liste)
         self.merken()
-        self.zellen = set()
+        self.zustand_setzen(None)
         self.neu_berechnen()
+
+    def params_fuer(self, t):
+        """Teilparameter für die Anordnung aus einem gezeichneten Teil."""
+        p = {k: t[k] for k in ("art", "richtung", "spalten", "hoehe", "abgang_v", "abgang_h")}
+        p["tiefe"] = self.tiefe.value()
+        return p
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -888,7 +921,7 @@ class ZeichenFenster(QtWidgets.QMainWindow):
         s.setValue("bett_breite", self.bett_b.value())
         s.setValue("bett_tiefe", self.bett_t.value())
         s.setValue("diagonal", "true" if self.diagonal.isChecked() else "false")
-        s.setValue("punkte", json.dumps(sorted(self.zellen)))
+        self.daten_speichern(s)
 
     def closeEvent(self, e):
         self.speichern()
