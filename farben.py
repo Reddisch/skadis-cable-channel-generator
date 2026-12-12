@@ -30,6 +30,8 @@ KATEGORIEN = [
     ("hintergrund2", "Hintergrund oben", (92, 99, 115)),
 ]
 STANDARD = {k: f for k, _, f in KATEGORIEN}
+# Die drei Farben, in denen IKEA die Skådis-Lochplatte verkauft (Schnellwahl im Dialog)
+PLATTEN_FARBEN = [("Weiß", (240, 240, 236)), ("Schwarz", (38, 38, 40)), ("Holz", (196, 158, 112))]
 UNTERTEILE = ("kanal", "winkel", "t_stueck", "kreuz", "gehaeuse")
 DATEI_KENNUNG = "skadis_farbprofil"
 
@@ -216,6 +218,15 @@ class FarbDialog(QtWidgets.QDialog):
             b.clicked.connect(lambda _=False, key=k: self._farbe_waehlen(key))
             raster.addWidget(b, i, 1)
             self.farb_knoepfe[k] = b
+            if k == "platte":                        # Skådis-Farben von IKEA zur Schnellwahl
+                zeile = QtWidgets.QHBoxLayout()
+                for name, c in PLATTEN_FARBEN:
+                    v = QtWidgets.QPushButton(T(name))
+                    v.setStyleSheet(_knopf_stil(c).replace("min-width: 90px;", "min-width: 50px;"))
+                    v.setToolTip(T("Farbe der IKEA-Platte „{n}“ einsetzen").format(n=T(name)))
+                    v.clicked.connect(lambda _=False, key=k, farbe=c: self._farbe_setzen(key, farbe))
+                    zeile.addWidget(v)
+                raster.addLayout(zeile, i, 2)
         lay.addWidget(gruppe)
         self.hinweis = QtWidgets.QLabel()
         self.hinweis.setStyleSheet("color: gray")
@@ -286,6 +297,12 @@ class FarbDialog(QtWidgets.QDialog):
         neu = QtWidgets.QColorDialog.getColor(QtGui.QColor(*c), self, T(dict((k, t) for k, t, _ in KATEGORIEN)[key]))
         if neu.isValid() and (neu.red(), neu.green(), neu.blue()) != tuple(c):
             self.farben[key] = (neu.red(), neu.green(), neu.blue())
+            self.geaendert = True
+            self._anzeigen()
+
+    def _farbe_setzen(self, key, c):
+        if tuple(self.farben[key]) != tuple(c):
+            self.farben[key] = tuple(c)
             self.geaendert = True
             self._anzeigen()
 

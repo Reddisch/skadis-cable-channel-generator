@@ -373,6 +373,61 @@ class RadSperre(QtCore.QObject):
         return False
 
 
+KEINE_PLATINE = ""        # Eintrag „Keine Platine“ in der Vorlagen-Auswahl
+
+
+class PlatinenGruppe(QtWidgets.QGroupBox):
+    """Gruppe „Platine“: der erste Eintrag der Vorlagen-Auswahl heißt „Keine Platine“. Nach außen verhält sich die
+    Gruppe wie eine ankreuzbare QGroupBox (isChecked / setChecked / toggled) – an = eine Vorlage ist gewählt.
+    Ohne Platine sind die übrigen Felder gesperrt."""
+
+    def einrichten(self, vorlage, form):
+        """vorlage: Auswahl mit den Platinen-Vorlagen (schon gefüllt), form: ihr QFormLayout."""
+        self.vorlage_wahl, self.form = vorlage, form
+        aktuell = vorlage.currentData()
+        self._letzte = aktuell if aktuell in skadis.PLATINEN else skadis.PLATINE_STANDARD["vorlage"]
+        vorlage.insertItem(0, T("Keine Platine"), KEINE_PLATINE)
+        vorlage.insertSeparator(1)
+        self._an = self.isChecked()
+        vorlage.currentIndexChanged.connect(self._gewechselt)
+        self._felder()
+
+    def isChecked(self):  # noqa: N802 – Qt-Name
+        return getattr(self, "vorlage_wahl", None) is not None and self.vorlage_wahl.currentData() in skadis.PLATINEN
+
+    def setChecked(self, an):  # noqa: N802 – Qt-Name
+        if bool(an) == self.isChecked():
+            return
+        w = self.vorlage_wahl
+        w.setCurrentIndex(max(0, w.findData(self._letzte)) if an else 0)
+
+    def vorlage(self):
+        """Gewählte Vorlage – ohne Platine die zuletzt gewählte (zum Merken in den Einstellungen)."""
+        key = self.vorlage_wahl.currentData()
+        return key if key in skadis.PLATINEN else self._letzte
+
+    def _gewechselt(self, *_):
+        key = self.vorlage_wahl.currentData()
+        if key in skadis.PLATINEN:
+            self._letzte = key
+        self._felder()
+        an = self.isChecked()
+        if an != self._an:
+            self._an = an
+            self.toggled.emit(an)
+
+    def _felder(self):
+        an = self.isChecked()
+        f = self.form
+        for r in range(f.rowCount()):
+            for rolle in (QtWidgets.QFormLayout.LabelRole, QtWidgets.QFormLayout.FieldRole,
+                          QtWidgets.QFormLayout.SpanningRole):
+                it = f.itemAt(r, rolle)
+                w = it.widget() if it is not None else None
+                if w is not None and w is not self.vorlage_wahl and f.labelForField(self.vorlage_wahl) is not w:
+                    w.setEnabled(an)
+
+
 # --------------------------------------------------------------------------------------
 # Hauptfenster
 # --------------------------------------------------------------------------------------
@@ -620,9 +675,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
 
     def _platine_gruppe(self):
         """Abstandsbolzen für eine Platine (nur Gehäuse)."""
-        g = QtWidgets.QGroupBox(T("Abstandsbolzen für Platine"))
-        g.setCheckable(True)
-        g.setChecked(False)
+        g = PlatinenGruppe(T("Abstandsbolzen für Platine"))
         g.setToolTip(T("Nur Gehäuse: Bolzen auf der Rückwand, auf die eine Platine geschraubt wird.\n"
                        "Verbinder, die einem Bolzen im Weg sind, entfallen (kein Langloch an dieser Stelle)."))
         self.pl_gruppe = g
@@ -658,13 +711,15 @@ class Hauptfenster(QtWidgets.QMainWindow):
         self.pl_bef = QtWidgets.QComboBox()
         for key, v in skadis.BEFESTIGUNGEN.items():
             self.pl_bef.addItem(T(v[0]), key)
-        self.pl_bef.setToolTip(T("Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben) oder "
-                                 "Kernloch für eine selbstschneidende Schraube"))
+        self.pl_bef.setToolTip(T("Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben), "
+                                 "Kernloch für eine selbstschneidende Schraube oder Durchgangsloch mit "
+                                 "Sechskantmutter, die von der Rückseite eingelassen wird (Rückwand wird dafür "
+                                 "dicker)"))
         self.pl_bauteile = self._dspin(st["bauteile"], 0, 500, 1, T("Höchstes Bauteil über der Platine – wird gegen "
                                                                      "den Deckel geprüft"))
         frei = QtWidgets.QPushButton(T("Freie Lage suchen"))
-        frei.setToolTip(T("Sucht die Lage, an der die Platine passt und die wenigsten Verbinder entfallen\n"
-                          "(bei Gleichstand die nächstgelegene)."))
+        frei.setToolTip(T("Setzt die Platine möglichst mittig ins Gehäuse – so nah an die Mitte, wie sie\n"
+                          "neben Wände, Rastzungen und Verbinder passt."))
         frei.clicked.connect(self._platine_frei)
         f.addRow(T("Vorlage:"), self.pl_vorlage)
         f.addRow(T("Platine (B × H):"), self.pl_groesse)
@@ -677,17 +732,33 @@ class Hauptfenster(QtWidgets.QMainWindow):
         f.addRow(T("Bauteilhöhe:"), self.pl_bauteile)
         self.pl_vorlage.currentIndexChanged.connect(self._platine_vorlage)
         self._platine_vorlage()
+        g.einrichten(self.pl_vorlage, f)
+        g.setChecked(False)
         g.toggled.connect(self._geaendert)
         for sig in (self.pl_vorlage.currentIndexChanged, self.pl_drehung.currentIndexChanged,
                     self.pl_bef.currentIndexChanged):
             sig.connect(self._geaendert)
+        g.toggled.connect(self._rueckwand_anpassen)
+        self.pl_bef.currentIndexChanged.connect(self._rueckwand_anpassen)
         for sp in (self.pl_b, self.pl_h, self.pl_lx, self.pl_ly, self.pl_dx, self.pl_dy, self.pl_bolzen,
                    self.pl_bauteile):
             sp.valueChanged.connect(self._geaendert)
         return g
 
+    def _rueckwand_anpassen(self, *_):
+        """Muttern in der Rückseite brauchen eine dickere Rückwand – Feld entsprechend anheben."""
+        if self.art.currentData() != "gehaeuse" or not self.pl_gruppe.isChecked():
+            return
+        m = skadis.rueckwand_min(self._platine_params())
+        if self.boden.value() < m - 1e-6:
+            self.boden.setValue(m)
+            self.statusBar().showMessage(T("Rückwand auf {m} mm angehoben – Platz für die Muttern in der Rückseite.")
+                                         .format(m=skadis._z(f"{m:.1f}")), 10000)
+
     def _platine_vorlage(self, *_):
         key = self.pl_vorlage.currentData()
+        if key not in skadis.PLATINEN:              # keine Platine
+            return
         eigen = key == "eigen"
         self.pl_form.setRowVisible(self.pl_groesse, eigen)
         self.pl_form.setRowVisible(self.pl_abstand, eigen)
@@ -695,7 +766,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
             self.pl_bef.setCurrentIndex(max(0, self.pl_bef.findData(skadis.PLATINEN[key][4])))
 
     def _platine_params(self):
-        return dict(vorlage=self.pl_vorlage.currentData(), b=self.pl_b.value(), h=self.pl_h.value(),
+        return dict(vorlage=self.pl_gruppe.vorlage(), b=self.pl_b.value(), h=self.pl_h.value(),
                     lx=self.pl_lx.value(), ly=self.pl_ly.value(), dx=self.pl_dx.value(), dy=self.pl_dy.value(),
                     drehung=self.pl_drehung.currentData(), bolzen=self.pl_bolzen.value(),
                     befestigung=self.pl_bef.currentData(), bauteile=self.pl_bauteile.value())
@@ -1181,8 +1252,8 @@ class Hauptfenster(QtWidgets.QMainWindow):
         except ValueError:
             pl = {}
         if pl:
-            self.pl_gruppe.setChecked(bool(pl.get("an")))
             self.pl_vorlage.setCurrentIndex(max(0, self.pl_vorlage.findData(pl.get("vorlage"))))
+            self.pl_gruppe.setChecked(bool(pl.get("an")))
             for k, sp in (("b", self.pl_b), ("h", self.pl_h), ("lx", self.pl_lx), ("ly", self.pl_ly),
                           ("dx", self.pl_dx), ("dy", self.pl_dy), ("bolzen", self.pl_bolzen),
                           ("bauteile", self.pl_bauteile)):
@@ -1225,6 +1296,7 @@ class Hauptfenster(QtWidgets.QMainWindow):
         if r:
             titel += " – " + T(r).split("  ", 1)[-1]     # ohne Rahmensymbol (┬ ┤ …), Schrift in der Brille
         meta = dict(name=self.name.text().strip() or self.auto_name(p), titel=titel,
+                    platte_deckend=QtCore.QSettings("SkadisGenerator", "Anordnung").value("vr_platte_deckend", "false") == "true",
                     info=T("{B} × {H} × {T} mm  ·  {n} Verbinder").format(
                         B=i18n.zahl(f"{B:.1f}"), H=i18n.zahl(f"{H:.1f}"), T=i18n.zahl(f"{Tiefe:.1f}"), n=len(erg["pts"])),
                     deckel_z=float(self.explosion.value()),
@@ -1279,6 +1351,18 @@ class Hauptfenster(QtWidgets.QMainWindow):
         if self.anordnung is not None and self.anordnung.editor is self:
             self.anordnung.editor = None
         self._vr_beenden()
+        try:            # das Fenster wird erst später gelöscht – bis dahin keine Farbwechsel mehr annehmen
+            farben.melder.geaendert.disconnect(self._farben_neu)
+        except (RuntimeError, TypeError):
+            pass
+        self.einstellungen_speichern()
+        if self.rechner is not None:
+            self.rechner.wait(5000)
+        self.vtk.Finalize()
+        super().closeEvent(e)
+
+    def einstellungen_speichern(self):
+        """Aktuelle Eingaben in die Einstellungen schreiben (beim Schließen und für „Projekt speichern“)."""
         p = self.params()
         s = self.settings
         s.setValue("baugruppe", "true" if self.baugruppe.isChecked() else "false")
@@ -1294,10 +1378,6 @@ class Hauptfenster(QtWidgets.QMainWindow):
         s.setValue("raster", "true" if self.raster.isChecked() else "false")
         s.setValue("kabel", list(p["kabel"]))
         s.setValue("ordner", self.ordner.text())
-        if self.rechner is not None:
-            self.rechner.wait(5000)
-        self.vtk.Finalize()
-        super().closeEvent(e)
 
 
 def zahlenformat():
@@ -1316,6 +1396,8 @@ def main():
     zahlenformat()
     radsperre = RadSperre(app)
     app.installEventFilter(radsperre)
+    import symbole
+    symbole.einrichten(app)           # farbige Symbole auf allen Knöpfen und Menüeinträgen
     import anordnung       # erst hier: das Modul importiert seinerseits skadis_gui
     f = anordnung.AnordnungsFenster()
     f.show()

@@ -76,14 +76,17 @@ Die zuletzt benutzten Werte werden beim Schließen gemerkt.
   Zeile versetzt).
 - **Angeschnittene Langlöcher an offenen Enden:** zusätzlich unvollständige Langlöcher an Ausgängen, die
   sich mit dem Nachbarteil zu einem ganzen Langloch ergänzen (ohne Verbinder).
-- **Abstandsbolzen für Platine** (nur Gehäuse): Bolzen auf der Rückwand für eine Platine – Vorlagen
+- **Abstandsbolzen für Platine** (nur Gehäuse): Bolzen auf der Rückwand für eine Platine – Vorlage
+  **„Keine Platine“** (Gehäuse ohne Bolzen, Standard) oder die Vorlagen
   Raspberry Pi 3/4/5, Raspberry Pi Zero, Arduino Uno, Arduino Mega 2560, Lochrasterplatinen in den
-  Standardgrößen 80 × 20 bis 150 × 90 mm (Löcher Ø 2 mm, 2 mm vom Rand) oder ein eigenes Rechteck
+  Standardgrößen 80 × 20 bis 150 × 90 mm (Löcher Ø 2 mm, 2 mm vom Rand; bei 90 × 70 Löcher Ø 3,2 mm, Lochabstand 85 × 65 mm, M3; bei 70 × 50 Lochabstand 68 × 46 mm, bei 70 × 30 65 × 25 mm, bei 60 × 40 55 × 35 mm) oder ein eigenes Rechteck
   (Platinengröße und Lochabstand). Einstellbar sind Drehung, Lage (Mitte relativ zur Gehäusemitte),
-  Bolzenhöhe, Befestigung (M3/M2,5/M2 Gewindeeinsatz zum Einschmelzen oder Kernloch für selbstschneidende
-  Schrauben) und die Höhe der Bauteile. Verbinder, die einem Bolzen im Weg sind, entfallen (dort kein
-  Langloch); mindestens zwei müssen bleiben. **Freie Lage suchen** setzt die Platine dorthin, wo sie passt
-  und die wenigsten Verbinder entfallen. Geprüft wird, ob Platine und Bauteile neben die Wände und unter den
+  Bolzenhöhe, Befestigung (M3/M2,5/M2 Gewindeeinsatz zum Einschmelzen, Kernloch für selbstschneidende
+  Schrauben oder M2-Schraube mit Sechskantmutter) und die Höhe der Bauteile. Bei der Mutter geht die Bohrung
+  durch Bolzen und Rückwand, die Mutter sitzt in einer Sechskanttasche in der Rückseite (SW 4,3 × 1,9 mm);
+  die Rückwand wird dafür automatisch mindestens 3,1 mm dick. Verbinder, die einem Bolzen im Weg sind, entfallen (dort kein
+  Langloch); mindestens zwei müssen bleiben. **Freie Lage suchen** setzt die Platine möglichst mittig ins
+  Gehäuse – so nah an die Mitte, wie sie passt. Geprüft wird, ob Platine und Bauteile neben die Wände und unter den
   Deckel passen und ob die Platine hoch genug über den Verriegelungen liegt.
 
 ## Anordnung auf der Lochplatte
@@ -125,9 +128,14 @@ VR und STEP-Export (eine Lochplatte je Platte) berücksichtigen alle Platten.
 - An jeder Stelle bekommt das Teil **automatisch die passende Lochlage**, damit seine Langlöcher auf Löcher
   der Platte treffen. Die Stückliste nennt dafür eigene Dateinamen (`…_versatz…`).
 - Rot markiert: Überlappung mit einem anderen Teil, Überstand über die Platte, Verbinder ohne Plattenloch.
-- **Speichern/Laden** als `.json`. Die letzte Anordnung wird beim Schließen gemerkt.
+- **Projekt speichern / laden** (Menü „Datei“, Strg+S / Strg+O) als `.skadis`-Datei: alles in einer Datei –
+  Anordnung, Plattenverbund, geplanter Verlauf, Zeichnung, Teil-Editor, Farbprofile und alle Einstellungen
+  (ohne Sprache und Ordner). Beim Laden kommen die Farbprofile der Datei zu den eigenen dazu.
+- **Nur Anordnung speichern / laden** als `.json`. Die letzte Anordnung wird beim Schließen gemerkt.
 - **Stückliste** (auch als CSV), **alle Teile als STEP** (jede Variante einmal, dazu Verbinder und
   Verriegelung) und **Anordnung als STEP** (eine Baugruppe in Einbaulage, wahlweise mit Lochplatte).
+- **Gewähltes Teil als STEP** (Strg+E): nur das angeklickte Teil – Unterteil und Deckel (in Drucklage), Name
+  frei wählbar.
 - **VR-Ansicht** der ganzen Anordnung – mit Laser und Handmenü lässt sich dort alles bearbeiten (siehe unten).
 
 Jedes Teil wird einmal im Hintergrund berechnet und als Dreiecksnetz zwischengespeichert
@@ -187,9 +195,9 @@ Die bisherigen Fenster bleiben daneben bestehen.
   (Rückwand, Wände mit Rastwulst, Deckel mit Rastzungen, Langlöcher im Raster). Kanäle, die an einer geraden
   Gehäusewand enden, werden dort angeschlossen. Ist das Gehäuse zu groß fürs Druckbett, wird es rot markiert
   (es wird nicht geteilt).
-- **Platine im Gehäuse:** Vorlage, Drehung, Bolzenhöhe, Befestigung und Bauteilhöhe wie im Teil-Editor. Die
-  Lage sucht das Programm selbst (frei von Wänden, Schrägen und Rastzungen, möglichst wenige wegfallende
-  Verbinder); sie ist im Plan gestrichelt mit den Bolzen eingezeichnet. Passt die Platine nicht, wird das
+- **Platine im Gehäuse:** Vorlage (auch „Keine Platine“), Drehung, Bolzenhöhe, Befestigung und Bauteilhöhe wie im Teil-Editor. Die
+  Lage sucht das Programm selbst (möglichst mittig im Gehäuse – bei schrägen Umrissen in der Mitte der
+  Fläche –, frei von Wänden, Schrägen und Rastzungen); sie ist im Plan gestrichelt mit den Bolzen eingezeichnet. Passt die Platine nicht, wird das
   Gehäuse rot und die Begründung angezeigt.
 - Grau: Teile, die schon auf der Platte liegen. Rot: Teile überlappen sich oder passen so nicht.
 
@@ -202,6 +210,7 @@ Menü **„Farben“** im Anordnungsfenster: oben das Profil schnell wechseln, d
 - Je eine Farbe für Lochplatte, Kanal, Winkel, T-Stück, Kreuzung, Gehäuse, Deckel, Gehäusedeckel, Verbinder,
   Verriegelung,
   Platinen-Vorschau und Hintergrund. Änderungen sind sofort in allen Fenstern zu sehen; „Abbrechen“ nimmt sie zurück.
+- Für die Lochplatte gibt es Schnellknöpfe mit den drei IKEA-Farben **Weiß, Schwarz und Holz**.
 - **„Standard“** sind die gewohnten Farben (blau / orange) und lassen sich nicht überschreiben – geänderte
   Farben mit **„Speichern unter …“** als eigenes Profil sichern. Eigene Profile: Speichern, Löschen,
   **Exportieren / Importieren** als `.json`-Datei.
@@ -229,7 +238,8 @@ wird, ändert sich auch am Bildschirm (und umgekehrt).
     setzen (Setzen/Löschen), Breite, Raster, Gehäusetiefe und Platine einstellen, Linie beenden, Punkt
     zurück, Umriss schließen, „Auf die Lochplatte übernehmen“. Die Vorschau liegt auf der Platte; der
     Bildschirm zeigt alles mit.
-  - **Ansicht:** Deckel abheben, Verbinder ausbauen; Deckel, Verbinder und Lochplatte getrennt ein-/ausblenden; Farbprofil wechseln;
+  - **Ansicht:** Deckel abheben, Verbinder ausbauen; Deckel, Verbinder und Lochplatte getrennt ein-/ausblenden; Lochplatte
+    durchsichtig oder deckend (wird gemerkt); Farbprofil wechseln;
     Wandbefestigung, Originalgröße, zurücksetzen, beenden.
 
 | Controller | Funktion |
@@ -239,7 +249,7 @@ wird, ändert sich auch am Bildschirm (und umgekehrt).
 | Stick links ←→ / drücken | um die Hochachse drehen / Hilfe bzw. Menü an/aus |
 | A | Deckel ab / auf (animiert) |
 | B | zurücksetzen |
-| X | Lochplatte ein / aus |
+| X | Lochplatte durchsichtig → deckend → aus |
 | Y | Verbinder + Abdeckung aus- / einbauen (Verbinder erst 90° drehen, dann herausziehen) |
 | Menü (links) | beenden |
 | Trigger rechts | (Anordnung) im Menü klicken, Teil wählen und ziehen, zeichnen, planen |
@@ -334,6 +344,7 @@ Feinmaße (Rastwulst, Zungendicke, Spiel, Langloch-Toleranz) stehen oben in `ska
 | `vr_menue.py` | Handmenü der VR-Anordnung (Pillow) |
 | `vr_steuerung.py` | Verbindung Anordnung ↔ VR-Ansicht (TCP nur auf 127.0.0.1) |
 | `farben.py` | Farbprofile (Dialog, Speichern / Laden, Import / Export) |
+| `symbole.py` | Farbige Symbole auf Knöpfen und Menüeinträgen |
 | `i18n.py` | Übersetzungen Deutsch / Englisch |
 
 ## Lizenz

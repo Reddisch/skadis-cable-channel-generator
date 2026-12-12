@@ -12,7 +12,7 @@ Bedienung mit den Controllern:
     Stick rechts hoch/runter   Größe · Stick rechts drücken: Originalgröße 1:1
     Stick links links/rechts   um die Hochachse drehen · Stick links drücken: Hilfe an/aus
     A  Deckel ab/auf            B  zurücksetzen
-    X  Lochplatte ein/aus       Y  Verbinder + Abdeckung: ausbauen/einbauen (Verbinder drehen, dann herausziehen)
+    X  Lochplatte durchsichtig → deckend → aus      Y  Verbinder + Abdeckung: ausbauen/einbauen (Verbinder drehen, dann herausziehen)
     Menü (links)  beenden
 Meldungen an die Oberfläche auf stdout: "@READY <Laufzeit>", "@ERROR <Text>".
 
@@ -328,6 +328,7 @@ class VRApp:
         self.ohne_fokus = None            # seit wann sichtbar ohne Fokus
         # Zustand der Teile: aktueller Wert und Ziel (Animation)
         self.platte = bool(m.get("platte", True)) and "platte" in szene.teile
+        self.platte_deckend = bool(m.get("platte_deckend", False))   # sonst halbdurchsichtig
         self.deckel = [float(m.get("deckel_z", 0.0))] * 2
         self.montage = [float(m.get("ausbau", 0.0))] * 2       # 0 = eingebaut, 1 = ausgebaut
         self.sichtbar = m.get("sichtbar", {})
@@ -619,8 +620,13 @@ class VRApp:
         if self._pressed(xr, self.a_btn["b"]):
             self.real_size = False
             self.reset()
-        if self._pressed(xr, self.a_btn["x"]):
-            self.platte = not self.platte and "platte" in self.d.teile
+        if self._pressed(xr, self.a_btn["x"]):         # durchsichtig -> deckend -> aus -> durchsichtig
+            if not self.platte:
+                self.platte, self.platte_deckend = "platte" in self.d.teile, False
+            elif not self.platte_deckend:
+                self.platte_deckend = True
+            else:
+                self.platte = False
         if self._pressed(xr, self.a_btn["y"]):
             self.montage[1] = 0.0 if self.montage[1] > 0 else 1.0
         if self._pressed(xr, self.a_click, self.hand_paths[0]):
@@ -826,7 +832,7 @@ class VRApp:
                  "Stick rechts ↑↓: Größe   ·   drücken: Originalgröße 1:1",
                  "Stick links ←→: drehen   ·   drücken: Hilfe aus",
                  "A: Deckel ab / auf   ·   B: zurücksetzen",
-                 "X: Lochplatte ein / aus",
+                 "X: Lochplatte durchsichtig / deckend / aus",
                  "Y: Verbinder + Abdeckung aus- / einbauen",
                  "Menütaste: beenden")]
         self.tex["help"] = self._text_tex(GL, lines, size=38)
@@ -952,18 +958,23 @@ class VRApp:
             for x, y in self.d.pts:
                 self._teil(GL, "verbinder", mat_T((x, y, hub)) @ R)
         if self.platte:
-            # Lochplatte halbdurchsichtig, zuletzt
-            GL.glEnable(GL.GL_BLEND)
-            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
-            GL.glDepthMask(GL.GL_FALSE)
-            c = self._col(FARBEN["platte"])
-            GL.glPushMatrix()
-            GL.glColor4f(c[0], c[1], c[2], 0.55)
-            GL.glCallList(self.lists["platte"])
-            GL.glPopMatrix()
-            GL.glDepthMask(GL.GL_TRUE)
-            GL.glDisable(GL.GL_BLEND)
+            self._draw_platte(GL)
         GL.glPopMatrix()
+
+    def _draw_platte(self, GL):
+        """Lochplatte zuletzt zeichnen: deckend oder halbdurchsichtig (Umschalter im Menü bzw. Taste X)."""
+        c = self._col(FARBEN["platte"])
+        if self.platte_deckend:
+            GL.glColor3f(*c)
+            GL.glCallList(self.lists["platte"])
+            return
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+        GL.glDepthMask(GL.GL_FALSE)
+        GL.glColor4f(c[0], c[1], c[2], 0.55)
+        GL.glCallList(self.lists["platte"])
+        GL.glDepthMask(GL.GL_TRUE)
+        GL.glDisable(GL.GL_BLEND)
 
     def _draw_hands(self, GL):
         for h in (0, 1):
@@ -1409,6 +1420,7 @@ class VRAnordnung(VRApp):
         z.update(seite=self.seite, neu=self.neu, zeichnen_an=self.zeichnen_an, radieren=self.radieren,
                  planen_an=self.planen_an, plan_loeschen=self.plan_loeschen,
                  deckel_ab=self.deckel[1] > 0, ausgebaut=self.montage[1] > 0, platte=self.platte,
+                 platte_deckend=self.platte_deckend,
                  deckel_an=self.sichtbar.get("deckel", True), verbinder_an=self.sichtbar.get("verbinder", True),
                  echt=self.real_size,
                  # Maßstab nur auf der Seite „Ansicht“ – sonst würde das Menü beim Skalieren ständig neu gezeichnet
@@ -1523,6 +1535,9 @@ class VRAnordnung(VRApp):
                 self.montage[1] = 0.0 if self.montage[1] > 0 else 1.0
             elif n == "platte":
                 self.platte = not self.platte
+            elif n in ("deckend", "durchsichtig"):
+                self.platte_deckend = n == "deckend"
+                self._senden({"cmd": "platte_deckend", "an": self.platte_deckend})
             elif n == "zeige_deckel":
                 self.sichtbar["deckel"] = not self.sichtbar.get("deckel", True)
             elif n == "zeige_verbinder":                  # Verbinder samt Verriegelung (wie am Bildschirm)
@@ -1592,14 +1607,7 @@ class VRAnordnung(VRApp):
                     self._teil(GL, "verbinder", mat_T((x, y, hub)) @ R)
             GL.glPopMatrix()
         if self.platte and "platte" in self.lists:
-            GL.glEnable(GL.GL_BLEND)
-            GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
-            GL.glDepthMask(GL.GL_FALSE)
-            c = self._col(FARBEN["platte"])
-            GL.glColor4f(c[0], c[1], c[2], 0.55)
-            GL.glCallList(self.lists["platte"])
-            GL.glDepthMask(GL.GL_TRUE)
-            GL.glDisable(GL.GL_BLEND)
+            self._draw_platte(GL)
         self._draw_zeichnung(GL)                     # nach der Platte, sonst überdeckt sie die Vorschau
         self._draw_plan(GL)
         GL.glPopMatrix()

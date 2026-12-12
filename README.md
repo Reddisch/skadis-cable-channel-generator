@@ -74,13 +74,16 @@ The last used values are remembered when closing.
   A whole column gives the same part as a whole row (neighbouring columns are offset by one row).
 - **Partial slots at open ends:** additional incomplete slots at outlets that combine with the neighbouring
   part into a whole slot (no connector).
-- **Standoffs for a PCB** (enclosures only): standoffs on the back wall for a PCB – templates Raspberry Pi
+- **Standoffs for a PCB** (enclosures only): standoffs on the back wall for a PCB – template **"No circuit
+  board"** (enclosure without standoffs, default) or the templates Raspberry Pi
   3/4/5, Raspberry Pi Zero, Arduino Uno, Arduino Mega 2560, perfboards in the standard sizes 80 × 20 to
-  150 × 90 mm (holes Ø 2 mm, 2 mm from the edge) or a custom rectangle (board size and hole
+  150 × 90 mm (holes Ø 2 mm, 2 mm from the edge; 90 × 70: holes Ø 3.2 mm, hole spacing 85 × 65 mm, M3; 70 × 50: hole spacing 68 × 46 mm, 70 × 30: 65 × 25 mm, 60 × 40: 55 × 35 mm) or a custom rectangle (board size and hole
   spacing). Rotation, position (centre relative to the enclosure centre), standoff height, fastening
-  (M3/M2.5/M2 heat-set insert or pilot hole for self-tapping screws) and component height can be set.
+  (M3/M2.5/M2 heat-set insert, pilot hole for self-tapping screws or M2 screw with hex nut) and component
+  height can be set. With the nut, the hole goes through standoff and back wall and the nut sits in a hex
+  pocket in the back (AF 4.3 × 1.9 mm); the back wall is automatically made at least 3.1 mm thick for it.
   Connectors in the way of a standoff are left out (no slot there); at least two must remain. **Find free
-  position** moves the PCB to where it fits and the fewest connectors are left out. The generator checks
+  position** places the PCB as centred in the enclosure as it fits. The generator checks
   that PCB and components fit beside the walls and under the lid, and that the PCB sits high enough above
   the connector locks.
 
@@ -123,9 +126,14 @@ take all boards into account.
 - At every position the part **automatically gets the matching slot position** so that its slots hit holes
   in the board. The parts list gives these variants their own file names (`…_versatz…`).
 - Marked red: overlap with another part, sticking out over the board, connector without a board hole.
-- **Save/load** as `.json`. The last arrangement is remembered when closing.
+- **Save / open project** (menu "File", Ctrl+S / Ctrl+O) as a `.skadis` file: everything in one file –
+  arrangement, joined boards, planned route, drawing, part editor, colour profiles and all settings
+  (except language and folders). On loading, the file's colour profiles are added to your own.
+- **Save / load arrangement only** as `.json`. The last arrangement is remembered when closing.
 - **Parts list** (also as CSV), **all parts as STEP** (each variant once, plus connector and lock) and
   **arrangement as STEP** (one assembly in mounted position, optionally with the pegboard).
+- **Selected part as STEP** (Ctrl+E): only the clicked part – base and lid (in print orientation), any
+  file name.
 - **VR view** of the whole arrangement – with laser and hand menu everything can be edited there (see below).
 
 Each part is calculated once in the background and cached as a triangle mesh
@@ -183,9 +191,9 @@ windows stay available as before.
   click closes the outline. The area inside becomes **one** enclosure of exactly this shape (back wall, walls
   with snap bead, lid with snap tongues, slots on the grid). Channels ending at a straight enclosure wall are
   connected there. An enclosure too large for the print bed is marked red (it is not split).
-- **Circuit board in the enclosure:** template, rotation, standoff height, fastening and component height as
-  in the part editor. The program finds the position itself (clear of walls, bevels and snap tongues, with as
-  few connectors dropped as possible); it is drawn dashed in the plan with its standoffs. If the board does
+- **Circuit board in the enclosure:** template (also "No circuit board"), rotation, standoff height, fastening and component height as
+  in the part editor. The program finds the position itself (as centred in the enclosure as possible – for
+  bevelled outlines in the centre of the area –, clear of walls, bevels and snap tongues); it is drawn dashed in the plan with its standoffs. If the board does
   not fit, the enclosure turns red and the reason is shown.
 - Grey: parts already on the board. Red: parts overlap or do not fit like this.
 
@@ -197,6 +205,7 @@ Menu **"Colours"** in the arrangement window: switch profiles quickly at the top
 
 - One colour each for pegboard, channel, elbow, T-piece, cross, enclosure, lid, enclosure lid, connector, lock,
   circuit board preview and background. Changes show up in all windows right away; "Cancel" undoes them.
+- The pegboard has quick buttons for the three IKEA colours **white, black and wood**.
 - **"Default"** holds the familiar colours (blue / orange) and cannot be overwritten – keep changed colours
   with **"Save as …"** as your own profile. Own profiles: save, delete, **export / import** as a `.json` file.
 - The active profile also applies to the VR view and to the colours in STEP assemblies (arrangement and
@@ -221,7 +230,8 @@ changes on the screen (and vice versa).
   - **Plan:** like the "Plan route" window – place channel centre lines and enclosure outlines with the
     trigger (place/delete), set width, grid, enclosure depth and circuit board, end line, undo point, close
     outline, "Put on the pegboard". The preview lies on the board; the screen shows everything too.
-  - **View:** lift lids, remove connectors; show/hide lids, connectors and pegboard separately; switch colour profile;
+  - **View:** lift lids, remove connectors; show/hide lids, connectors and pegboard separately; pegboard
+    see-through or opaque (remembered); switch colour profile;
     wall mount, real size, reset, quit.
 
 | Controller | Function |
@@ -231,7 +241,7 @@ changes on the screen (and vice versa).
 | Left stick ←→ / press | rotate around the vertical axis / help or menu on/off |
 | A | lid off / on (animated) |
 | B | reset |
-| X | pegboard on / off |
+| X | pegboard see-through → opaque → off |
 | Y | remove / insert connectors + covers (connectors first turn 90°, then pull out) |
 | Menu (left) | quit |
 | Right trigger | (arrangement) click in the menu, select and drag parts, draw, plan |
@@ -329,6 +339,7 @@ Fine dimensions (snap bead, tongue thickness, clearance, slot tolerance) are at 
 | `vr_menue.py` | Hand menu of the VR arrangement (Pillow) |
 | `vr_steuerung.py` | Connection arrangement ↔ VR view (TCP on 127.0.0.1 only) |
 | `farben.py` | Colour profiles (dialog, save / load, import / export) |
+| `symbole.py` | Colourful icons on buttons and menu entries |
 | `i18n.py` | Translations German / English |
 
 ## License

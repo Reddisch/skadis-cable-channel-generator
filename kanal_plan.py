@@ -21,6 +21,7 @@ import math
 from PySide6 import QtCore, QtGui, QtWidgets
 
 import skadis
+import skadis_gui as gui
 from i18n import T
 import kanal_zeichnen as kz
 from kanal_zeichnen import E, RICHT, GEGEN, stuecke, max_felder
@@ -806,16 +807,14 @@ class PlanFenster(kz.ZeichenFenster):
 
     def _platine_gruppe(self):
         """Abstandsbolzen für eine Platine in den gezeichneten Gehäusen – die Lage sucht das Programm selbst."""
-        g = QtWidgets.QGroupBox(T("Platine im Gehäuse"))
-        g.setCheckable(True)
+        g = gui.PlatinenGruppe(T("Platine im Gehäuse"))
         g.setToolTip(T("Abstandsbolzen auf der Rückwand der gezeichneten Gehäuse, auf die eine Platine geschraubt "
-                       "wird.\nDie Lage sucht das Programm selbst: möglichst mittig, ohne Wände und Rastzungen, mit "
-                       "möglichst wenigen wegfallenden Verbindern.\nGilt für alle Gehäuse dieses Plans."))
+                       "wird.\nDie Lage sucht das Programm selbst: möglichst mittig, ohne Wände und Rastzungen.\n"
+                       "„Keine Platine“ = Gehäuse ohne Bolzen. Gilt für alle Gehäuse dieses Plans."))
         try:
             st = {**skadis.PLATINE_STANDARD, **json.loads(self.settings.value("platine", "") or "{}")}
         except (TypeError, ValueError):
             st = dict(skadis.PLATINE_STANDARD)
-        g.setChecked(bool(st.get("an", False)))
         self.pl_gruppe = g
         f = QtWidgets.QFormLayout(g)
         self.pl_form = f
@@ -858,8 +857,10 @@ class PlanFenster(kz.ZeichenFenster):
         for key, v in skadis.BEFESTIGUNGEN.items():
             self.pl_bef.addItem(T(v[0]), key)
         self.pl_bef.setCurrentIndex(max(0, self.pl_bef.findData(st["befestigung"])))
-        self.pl_bef.setToolTip(T("Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben) oder "
-                                 "Kernloch für eine selbstschneidende Schraube"))
+        self.pl_bef.setToolTip(T("Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben), "
+                                 "Kernloch für eine selbstschneidende Schraube oder Durchgangsloch mit "
+                                 "Sechskantmutter, die von der Rückseite eingelassen wird (Rückwand wird dafür "
+                                 "dicker)"))
         self.pl_bauteile = zahl(st["bauteile"], 0, 500, 1, T("Höchstes Bauteil über der Platine – wird gegen "
                                                                "den Deckel geprüft"))
         f.addRow(T("Vorlage:"), self.pl_vorlage)
@@ -871,6 +872,8 @@ class PlanFenster(kz.ZeichenFenster):
         f.addRow(T("Bauteilhöhe:"), self.pl_bauteile)
         self._pl_vorlage_gewaehlt(neu=False)
         self.pl_vorlage.currentIndexChanged.connect(lambda *_: self._pl_vorlage_gewaehlt())
+        g.einrichten(self.pl_vorlage, f)
+        g.setChecked(bool(st.get("an", False)))
         g.toggled.connect(self.neu_berechnen)
         for sig in (self.pl_vorlage.currentIndexChanged, self.pl_drehung.currentIndexChanged,
                     self.pl_bef.currentIndexChanged):
@@ -881,6 +884,8 @@ class PlanFenster(kz.ZeichenFenster):
 
     def _pl_vorlage_gewaehlt(self, neu=True):
         key = self.pl_vorlage.currentData()
+        if key not in skadis.PLATINEN:              # keine Platine
+            return
         eigen = key == "eigen"
         self.pl_form.setRowVisible(self.pl_groesse, eigen)
         self.pl_form.setRowVisible(self.pl_abstand, eigen)
@@ -891,7 +896,7 @@ class PlanFenster(kz.ZeichenFenster):
         """Platinen-Parameter für die gezeichneten Gehäuse (Lage: automatisch) oder None."""
         if not getattr(self, "pl_gruppe", None) or not self.pl_gruppe.isChecked():
             return None
-        return dict(vorlage=self.pl_vorlage.currentData(), b=self.pl_b.value(), h=self.pl_h.value(),
+        return dict(vorlage=self.pl_gruppe.vorlage(), b=self.pl_b.value(), h=self.pl_h.value(),
                     lx=self.pl_lx.value(), ly=self.pl_ly.value(), dx=0.0, dy=0.0,
                     drehung=self.pl_drehung.currentData(), bolzen=self.pl_bolzen.value(),
                     befestigung=self.pl_bef.currentData(), bauteile=self.pl_bauteile.value(), auto=True)
@@ -920,7 +925,7 @@ class PlanFenster(kz.ZeichenFenster):
             s.setValue("gehaeuse_tiefe", self.gehaeuse_tiefe.value())
         if hasattr(self, "pl_gruppe"):
             pl = self.platine() or {}
-            pl.update(vorlage=self.pl_vorlage.currentData(), b=self.pl_b.value(), h=self.pl_h.value(),
+            pl.update(vorlage=self.pl_gruppe.vorlage(), b=self.pl_b.value(), h=self.pl_h.value(),
                       lx=self.pl_lx.value(), ly=self.pl_ly.value(), drehung=self.pl_drehung.currentData(),
                       bolzen=self.pl_bolzen.value(), befestigung=self.pl_bef.currentData(),
                       bauteile=self.pl_bauteile.value(), an=self.pl_gruppe.isChecked())

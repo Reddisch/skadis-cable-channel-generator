@@ -39,6 +39,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkPropPick
 
 import cadquery as cq
 import farben
+import symbole
 import i18n
 import skadis
 import skadis_gui as gui
@@ -797,6 +798,11 @@ class Stil(vtkInteractorStyleTrackballCamera):
 # --------------------------------------------------------------------------------------
 # Fenster
 # --------------------------------------------------------------------------------------
+# „Projekt speichern“: diese Einstellungsgruppen kommen mit in die Datei (ohne Sprache, Ordner und die
+# zuletzt offene Anordnung – die steht ohnehin im Projekt)
+PROJEKT_GRUPPEN = ("Anordnung", "GUI", "Zeichnen", "Planen", "Farben")
+PROJEKT_OHNE = {("GUI", "sprache"), ("GUI", "ordner"), ("Anordnung", "ordner"), ("Anordnung", "letzte")}
+
 VARIANTEN = {}     # berechnete Teil-Varianten (Netze) – überdauern das Schließen des Fensters
 BASIS = {}
 
@@ -836,6 +842,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.setCentralWidget(split)
         self.statusBar().showMessage(T("Teil anklicken und ziehen · Pfeiltasten verschieben · Entf entfernen · "
                                        "Strg+D duplizieren"))
+        self._dateimenue()
         self._sprachmenue()
         farben.menue_einrichten(self)
         farben.melder.geaendert.connect(self._farben_neu)
@@ -883,7 +890,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         f.addRow(T("Platten:"), self.platten_liste)
         anh = QtWidgets.QHBoxLayout()
         for seite in ("links", "rechts", "oben", "unten"):
-            b = QtWidgets.QPushButton("+ " + T(seite))
+            b = QtWidgets.QPushButton(symbole.icon("➕"), T(seite))
             b.setToolTip(T("Gleich große Platte {s} an die gewählte anhängen (rastet Kante an Kante ein)").format(
                 s=T(seite)))
             b.clicked.connect(lambda _=False, x=seite: self.platte_anhaengen(x))
@@ -990,15 +997,23 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
 
         g4 = QtWidgets.QGroupBox(T("Datei"))
         l4 = QtWidgets.QGridLayout(g4)
-        knoepfe = [(T("Speichern …"), self.speichern), (T("Laden …"), self.laden),
+        knoepfe = [(T("Projekt speichern …"), self.projekt_speichern), (T("Projekt laden …"), self.projekt_laden),
+                   (T("Nur Anordnung speichern …"), self.speichern), (T("Nur Anordnung laden …"), self.laden),
                    (T("Stückliste …"), self.stueckliste), (T("Alle Teile als STEP …"), self.teile_exportieren),
-                   (T("Anordnung als STEP …"), self.anordnung_exportieren)]
+                   (T("Anordnung als STEP …"), self.anordnung_exportieren),
+                   (T("Gewähltes Teil als STEP …"), self.teil_exportieren)]
         for i, (text, fn) in enumerate(knoepfe):
             b = QtWidgets.QPushButton(text)
             b.clicked.connect(fn)
+            if i == 0:
+                b.setToolTip(T("Speichert alles: Anordnung, Plan, Zeichnung, Teil-Editor, Farbprofile und alle "
+                               "Einstellungen"))
+            if fn == self.teil_exportieren:
+                b.setToolTip(T("Das angeklickte Teil als STEP speichern: Unterteil und Deckel (Deckel in "
+                               "Drucklage)"))
             l4.addWidget(b, i // 2, i % 2)
         self.step_platte = QtWidgets.QCheckBox(T("Anordnung mit Lochplatte (dauert länger)"))
-        l4.addWidget(self.step_platte, 3, 0, 1, 2)
+        l4.addWidget(self.step_platte, 4, 0, 1, 2)
         lay.addWidget(g4)
 
         self.groesse.currentIndexChanged.connect(self._groesse_gewaehlt)
@@ -1320,6 +1335,25 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.planer.sanduhr.setVisible(bool(self.angefragt))
         self.planer.raise_()
         self.planer.activateWindow()
+
+    def _dateimenue(self):
+        menue = self.menuBar().addMenu(T("Datei"))
+        for text, kurz, fn in ((T("Projekt speichern …"), QtGui.QKeySequence.Save, self.projekt_speichern),
+                               (T("Projekt laden …"), QtGui.QKeySequence.Open, self.projekt_laden),
+                               (None, None, None),
+                               (T("Nur Anordnung speichern …"), None, self.speichern),
+                               (T("Nur Anordnung laden …"), None, self.laden),
+                               (None, None, None),
+                               (T("Gewähltes Teil als STEP …"), QtGui.QKeySequence("Ctrl+E"), self.teil_exportieren),
+                               (T("Alle Teile als STEP …"), None, self.teile_exportieren),
+                               (T("Anordnung als STEP …"), None, self.anordnung_exportieren)):
+            if text is None:
+                menue.addSeparator()
+                continue
+            a = menue.addAction(text)
+            if kurz is not None:
+                a.setShortcut(kurz)
+            a.triggered.connect(fn)
 
     def _sprachmenue(self):
         menue = self.menuBar().addMenu(T("Sprache / Language"))
@@ -1892,6 +1926,115 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.settings.setValue("ordner", os.path.dirname(pfad))
         self.ansicht_vorne()
 
+    # ---------------- Projekt (Anordnung + alle Einstellungen) ----------------
+    def _alles_merken(self):
+        """Den Zustand aller offenen Fenster in die Einstellungen schreiben."""
+        if self.editor is not None:
+            self.editor.einstellungen_speichern()
+        for fenster in (self.zeichner, self.planer):
+            if fenster is not None:
+                fenster.speichern()
+        self._einstellungen_merken()
+
+    def projekt_daten(self):
+        self._alles_merken()
+        einstellungen = {}
+        for gruppe in PROJEKT_GRUPPEN:
+            s = QtCore.QSettings("SkadisGenerator", gruppe)
+            werte = {}
+            for k in s.allKeys():
+                if (gruppe, k) in PROJEKT_OHNE:
+                    continue
+                v = s.value(k)
+                try:
+                    json.dumps(v)
+                except TypeError:
+                    v = str(v)
+                werte[k] = v
+            einstellungen[gruppe] = werte
+        return dict(format="skadis-projekt", version=1, anordnung=self._daten(), einstellungen=einstellungen)
+
+    def projekt_speichern(self):
+        pfad, _ = QtWidgets.QFileDialog.getSaveFileName(self, T("Projekt speichern"), self._ordner("projekt.skadis"),
+                                                        T("Skadis-Projekt (*.skadis)"))
+        if not pfad:
+            return
+        try:
+            daten = self.projekt_daten()
+            with open(pfad, "w", encoding="utf-8") as f:
+                json.dump(daten, f, ensure_ascii=False, indent=1)
+        except Exception as e:  # noqa: BLE001
+            QtWidgets.QMessageBox.warning(self, T("Fehler"), str(e))
+            return
+        self.settings.setValue("ordner", os.path.dirname(pfad))
+        self.statusBar().showMessage(T("Projekt gespeichert: ") + pfad, 10000)
+
+    def projekt_laden(self):
+        pfad, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, T("Projekt laden"), self._ordner(""),
+            T("Skadis-Projekt (*.skadis)") + ";;" + T("Skadis-Anordnung (*.json)"))
+        if not pfad:
+            return
+        try:
+            with open(pfad, encoding="utf-8") as f:
+                d = json.load(f)
+            if d.get("format") == "skadis-anordnung":       # nur Anordnung, ohne Einstellungen
+                self._aus_daten(d)
+            else:
+                self.projekt_anwenden(d)
+        except Exception as e:  # noqa: BLE001
+            QtWidgets.QMessageBox.warning(self, T("Fehler"), str(e))
+            return
+        self.settings.setValue("ordner", os.path.dirname(pfad))
+        self.statusBar().showMessage(T("Projekt geladen: ") + pfad, 10000)
+        self.ansicht_vorne()
+
+    def projekt_anwenden(self, d):
+        if d.get("format") != "skadis-projekt" or not isinstance(d.get("einstellungen"), dict):
+            raise ValueError(T("Kein Skadis-Projekt"))
+        # offene Nebenfenster schließen: sie schreiben dabei ihren Stand – danach wird er überschrieben
+        offen = []
+        if self.editor is not None:
+            offen.append(self.editor_oeffnen if self.editor.isVisible() else None)
+            self.editor.close()
+            self.editor = None
+        for attr, oeffnen in (("zeichner", self.zeichner_oeffnen), ("planer", self.planer_oeffnen)):
+            fenster = getattr(self, attr)
+            if fenster is not None:
+                offen.append(oeffnen if fenster.isVisible() else None)
+                fenster.close()
+                fenster.deleteLater()
+                setattr(self, attr, None)       # wird mit den geladenen Einstellungen neu aufgebaut
+        for gruppe in PROJEKT_GRUPPEN:
+            werte = d["einstellungen"].get(gruppe)
+            if not isinstance(werte, dict):
+                continue
+            s = QtCore.QSettings("SkadisGenerator", gruppe)
+            if gruppe == "Farben":                       # Profile zusammenführen, eigene vorhandene bleiben
+                try:
+                    profile = json.loads(s.value("profile", "{}") or "{}")
+                    profile.update(json.loads(werte.get("profile", "{}") or "{}"))
+                except (TypeError, ValueError):
+                    profile = None
+                if profile is not None:
+                    s.setValue("profile", json.dumps(profile))
+                if werte.get("aktiv"):
+                    s.setValue("aktiv", werte["aktiv"])
+                continue
+            for k in s.allKeys():                       # was das Projekt nicht kennt: Standard
+                if k not in werte and (gruppe, k) not in PROJEKT_OHNE:
+                    s.remove(k)
+            for k, v in werte.items():
+                if (gruppe, k) not in PROJEKT_OHNE:
+                    s.setValue(k, v)
+            s.sync()
+        self.befestigung.setChecked(self.settings.value("befestigung", "false") == "true")
+        self._aus_daten(d.get("anordnung") or dict(format="skadis-anordnung"))
+        farben._melden()                                 # Farb-Cache leeren, Ansichten neu einfärben
+        for oeffnen in offen:
+            if oeffnen is not None:
+                oeffnen()
+
     def _ordner(self, datei):
         ordner = self.settings.value("ordner") or (self.editor.ordner.text() if self.editor is not None else
                                                    QtCore.QSettings("SkadisGenerator", "GUI").value("ordner", ""))
@@ -2004,6 +2147,46 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         fortschritt.setValue(len(gruppen) + 1)
         self._export_fertig(ordner, dateien)
 
+    def teil_exportieren(self):
+        """Nur das gewählte Teil: Unterteil + Deckel als STEP (Dateiname frei wählbar)."""
+        t = self.gewaehlt
+        if t is None or t not in self.teile:
+            QtWidgets.QMessageBox.information(self, T("Gewähltes Teil als STEP"), T(
+                "Erst ein Teil anklicken (in der Ansicht oder in der Teileliste)."))
+            return
+        d = self.varianten.get(t.variante) if t.variante is not None else None
+        if t.variante in self.angefragt or d is None:
+            QtWidgets.QMessageBox.information(self, T("Gewähltes Teil als STEP"), T(
+                "Das Teil wird noch berechnet – bitte kurz warten."))
+            return
+        if t.fehler or "fehler" in d:
+            QtWidgets.QMessageBox.warning(self, T("Gewähltes Teil als STEP"), T(
+                "Dieses Teil lässt sich so nicht erzeugen:") + "\n" + str(t.fehler or d.get("fehler")))
+            return
+        k = t.variante
+        name = teil_name(t.params, *k[1:])
+        pfad, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, T("Gewähltes Teil als STEP"), self._ordner(name + ".step"), "STEP (*.step)")
+        if not pfad:
+            return
+        ordner, datei = os.path.split(pfad)
+        basis = os.path.splitext(datei)[0]
+        for endung in ("_unterteil", "_deckel"):             # „…_unterteil.step“ gewählt: Endung nicht doppeln
+            if basis.endswith(endung):
+                basis = basis[:-len(endung)]
+        self.settings.setValue("ordner", ordner)
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            with skadis.CAD_LOCK:
+                u, dk, pts, dims = bauteil(t.params, k[1], k[2])
+                dateien = list(skadis.export(u, dk, basis, ordner, dims))
+        except Exception as e:  # noqa: BLE001
+            QtWidgets.QApplication.restoreOverrideCursor()
+            QtWidgets.QMessageBox.critical(self, T("Export fehlgeschlagen"), str(e))
+            return
+        QtWidgets.QApplication.restoreOverrideCursor()
+        self._export_fertig(ordner, dateien)
+
     def anordnung_exportieren(self):
         if not self._bereit():
             return
@@ -2082,6 +2265,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
             self.vr_steuerung.beenden()
         self.vr_steuerung = vr_steuerung.VRSteuerung(self)
         meta = dict(name="anordnung", titel=T("Skadis-Anordnung"), platte=self.zeige_platte.isChecked(),
+                    platte_deckend=self.settings.value("vr_platte_deckend", "false") == "true",
                     deckel_z=0.0, ausbau=0.0, farben=farben.fuer_vr(),
                     sichtbar=dict(deckel=self.zeige_deckel.isChecked(), verbinder=self.zeige_verbinder.isChecked(),
                                   abdeckung=self.zeige_abdeckung.isChecked()))
@@ -2124,6 +2308,13 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         self.vr.waitForFinished(3000)
 
     # ---------------- Schließen ----------------
+    def _einstellungen_merken(self):
+        self.settings.setValue("spalten", self.p_spalten.value())
+        self.settings.setValue("zeilen", self.p_zeilen.value())
+        self.settings.setValue("platten", json.dumps(self.platten))
+        self.settings.setValue("befestigung", "true" if self.befestigung.isChecked() else "false")
+        self.settings.setValue("letzte", json.dumps(self._daten()))
+
     def closeEvent(self, e):
         """Hauptfenster schließen: Teil-Editor und Zeichenfenster mit schließen, Anordnung merken."""
         if self.editor is not None:
@@ -2133,11 +2324,7 @@ class AnordnungsFenster(QtWidgets.QMainWindow):
         if self.planer is not None:
             self.planer.close()
         self._vr_beenden()
-        self.settings.setValue("spalten", self.p_spalten.value())
-        self.settings.setValue("zeilen", self.p_zeilen.value())
-        self.settings.setValue("platten", json.dumps(self.platten))
-        self.settings.setValue("befestigung", "true" if self.befestigung.isChecked() else "false")
-        self.settings.setValue("letzte", json.dumps(self._daten()))
+        self._einstellungen_merken()
         self.knecht.fertig.disconnect(self._variante_fertig)
         self.knecht.stoppen()
         if getattr(self, "_vtk_init", False):

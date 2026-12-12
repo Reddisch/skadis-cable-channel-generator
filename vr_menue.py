@@ -402,6 +402,11 @@ class _Seiten:
                       for i, p in enumerate(profile[start:start + 3])]
             stueck += [(1, "", "-", {})] * (3 - len(stueck))            # gleiche Knopfbreite in jeder Reihe
             L.reihe([(0.95, T("Farben:") if start == 0 else "", "-", {})] + stueck)
+        L.reihe([(0.95, T("Lochplatte:"), "-", {}),
+                 (1, T("Durchsichtig"), "ansicht:durchsichtig", {"an": not z.get("platte_deckend"), "groesse": 38,
+                                                             "gesperrt": not z.get("platte")}),
+                 (1, T("Deckend"), "ansicht:deckend", {"an": bool(z.get("platte_deckend")), "groesse": 38,
+                                                       "gesperrt": not z.get("platte")})])
         L.reihe([(1, T("Wandbefestigung"), "app:kappen", {"an": z.get("kappen"),
                                                           "gesperrt": not z.get("kappen_moeglich")}),
                  (1, T("Originalgröße 1:1"), "ansicht:echt", {"an": z.get("echt")})])

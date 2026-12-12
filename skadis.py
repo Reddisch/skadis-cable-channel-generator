@@ -463,6 +463,8 @@ def bauteil(art, spalten, hoehe, tiefe, boden, richtung=None, kabel=(), lueftung
     B, x_off = aussenbreite(art, spalten, richtung)
     H = hoehe_aussen(art, hoehe, richtung)
     T = tiefe
+    if art == "gehaeuse" and platine:        # Muttern in der Rückseite: Rückwand mindestens so dick wie nötig
+        boden = max(boden, rueckwand_min(platine))
     versatz = loch_versatz(versatz_x, versatz_y)
     verschoben = versatz != (0.0, 0.0)
     klemm = klemmdicke(platte)
@@ -655,6 +657,19 @@ def kanal_anschluss(a, B, H, T, boden):
 # aneinandersetzbar, Langlöcher im 20-mm-Raster der Kontur.
 def _poly_flaeche(poly):
     return sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1])) / 2
+
+
+def _schwerpunkt(poly):
+    """Flächenschwerpunkt eines Polygons."""
+    a = _poly_flaeche(poly)
+    if abs(a) < 1e-9:
+        return (sum(p[0] for p in poly) / len(poly), sum(p[1] for p in poly) / len(poly))
+    sx = sy = 0.0
+    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+        k = x0 * y1 - x1 * y0
+        sx += (x0 + x1) * k
+        sy += (y0 + y1) * k
+    return (sx / (6 * a), sy / (6 * a))
 
 
 def umriss_normal(umriss):
@@ -912,10 +927,19 @@ PLATINEN = {
 }
 # Lochrasterplatinen (doppelseitige Standardgrößen): Befestigungslöcher Ø 2 mm, Mitte 2 mm vom Rand
 LOCHRASTER = [(80, 20), (70, 30), (60, 40), (70, 50), (80, 60), (90, 70), (120, 80), (150, 90)]
+# Abweichungen: Lochabstand (Mitte zu Mitte) in Breite und Höhe, passende Befestigung
+# 90 × 70: Löcher Ø 3,2 mm, Lochabstand 85 × 65 mm -> M3
+# 70 × 50: Löcher Ø 2 mm, Lochabstand 68 × 46 mm; 70 × 30: Ø 2 mm, 65 × 25 mm; 60 × 40: 55 × 35 mm
+LOCHRASTER_ABWEICHUNG = {(90, 70): (85.0, 65.0, "m3_einsatz"),
+                         (70, 50): (68.0, 46.0, "m2_einsatz"),
+                         (70, 30): (65.0, 25.0, "m2_einsatz"),
+                         (60, 40): (55.0, 35.0, "m2_einsatz")}
 _eigen = PLATINEN.pop("eigen")
 for _b, _h in LOCHRASTER:
+    _lb, _lh, _bef = LOCHRASTER_ABWEICHUNG.get((_b, _h), (_b - 4.0, _h - 4.0, "m2_einsatz"))
+    _rx, _ry = (_b - _lb) / 2, (_h - _lh) / 2
     PLATINEN[f"lr{_b}x{_h}"] = (f"Lochraster {_b} × {_h} mm", float(_b), float(_h),
-                                [(2.0, 2.0), (_b - 2.0, 2.0), (2.0, _h - 2.0), (_b - 2.0, _h - 2.0)], "m2_einsatz")
+                                [(_rx, _ry), (_b - _rx, _ry), (_rx, _h - _ry), (_b - _rx, _h - _ry)], _bef)
 PLATINEN["eigen"] = _eigen
 # Befestigung: Name, Bohrung im Bolzen, Bohrtiefe, Bolzendurchmesser
 BEFESTIGUNGEN = {
@@ -925,7 +949,12 @@ BEFESTIGUNGEN = {
     "m3_schraube": ("M3 Schraube, selbstschneidend", 2.5, 8.0, 6.0),
     "m25_schraube": ("M2,5 Schraube, selbstschneidend", 2.1, 8.0, 5.5),
     "m2_schraube": ("M2 Schraube, selbstschneidend", 1.6, 6.0, 5.0),
+    # durchgehende Bohrung, Mutter von der Rückseite in eine Sechskanttasche (Bohrtiefe hier ohne Bedeutung)
+    "m2_mutter": ("M2 Schraube + Sechskantmutter (Rückseite)", 2.4, 0.0, 5.6),
 }
+# Sechskantmuttern in der Rückseite: Schlüsselweite und Höhe der Tasche (mit Spiel). M2 nach DIN 934: SW 4, m 1,6
+MUTTERN = {"m2_mutter": (4.0 + 0.3, 1.6 + 0.3)}
+MUTTER_DECKE = 1.2       # so viel Rückwand bleibt über der Muttertasche stehen
 PLATINE_DICKE = 1.6      # Leiterplatte
 BOLZEN_FUSS = 1.2        # 45°-Verstärkung am Bolzenfuß (radial und hoch)
 BOLZEN_RESTBODEN = 0.6   # so viel Rückwand bleibt unter der Bohrung stehen
@@ -1039,32 +1068,36 @@ def _platine_lage_ok(pl, B, H, T, boden, klemm, pts, dx, dy, befestigung, geo, p
     return probleme
 
 
+def platine_mitte(B, H, poly=None):
+    """Ziel-Lage (dx, dy) der Platinenmitte: Gehäusemitte, bei freiem Umriss der Schwerpunkt des Innenraums."""
+    if poly is None:
+        return (0.0, 0.0)
+    gx, gy = _schwerpunkt(poly)
+    return (gx - B / 2, gy - H / 2)
+
+
 def platine_ausweichen(pl, B, H, T, boden, klemm, pts, schritt=1.0, poly=None):
-    """Lage (dx, dy) der Platine, an der sie passt und die wenigsten Verbinder entfallen (bei Gleichstand die
-    nächstgelegene) – oder None. poly: Innenwand eines Gehäuses mit freiem Umriss."""
+    """Lage (dx, dy) der Platine möglichst mittig im Gehäuse, an der sie passt und genug Verbinder bleiben –
+    oder None. poly: Innenwand eines Gehäuses mit freiem Umriss (Mitte = Schwerpunkt des Innenraums)."""
     geo = platine_geometrie(pl)
     bef = BEFESTIGUNGEN[pl["befestigung"]]
+    zx, zy = platine_mitte(B, H, poly)
     mx, my = (B - 2 * WAND) / 2, (H - 2 * WAND) / 2
-    kand = []
+    kand = [(0.0, round(zx, 1), round(zy, 1))]                 # genau die Mitte zuerst
     nx, ny = int(mx // schritt), int(my // schritt)
     for i in range(-nx, nx + 1):
         for j in range(-ny, ny + 1):
             dx, dy = i * schritt, j * schritt
-            kand.append(((dx - pl["dx"]) ** 2 + (dy - pl["dy"]) ** 2, dx, dy))
+            kand.append(((dx - zx) ** 2 + (dy - zy) ** 2, dx, dy))
     kand.sort()
-    best = None
     for _, dx, dy in kand:
         weg = _entfallen(pts, B / 2 + dx, H / 2 + dy, geo[2], bef[3])
-        if best is not None and len(weg) >= best[0]:
-            continue
         rest = [p for p in pts if p not in weg]
         if len(rest) < min(MIN_VERBINDER, len(pts)):
             continue
         if not _platine_lage_ok(pl, B, H, T, boden, klemm, rest, dx, dy, bef, geo, poly):
-            best = (len(weg), dx, dy)
-            if not weg:
-                break
-    return None if best is None else best[1:]
+            return (dx, dy)
+    return None
 
 
 def platine_pruefen(pl, B, H, T, boden, klemm, pts, poly=None):
@@ -1112,8 +1145,17 @@ def platine_pruefen(pl, B, H, T, boden, klemm, pts, poly=None):
     return rest
 
 
+def rueckwand_min(pl):
+    """Mindeststärke der Rückwand für die Platinenbefestigung (Muttertasche + Decke) – 0, wenn ohne Belang."""
+    pl = platine_normal(pl)
+    if not pl or pl["befestigung"] not in MUTTERN:
+        return 0.0
+    return round(MUTTERN[pl["befestigung"]][1] + MUTTER_DECKE, 2)
+
+
 def platine_bolzen(pl, B, H, boden):
-    """Abstandsbolzen (mit Fuß-Fase und Bohrung) als Körper zum Vereinigen mit dem Unterteil."""
+    """Abstandsbolzen (mit Fuß-Fase und Bohrung) als Körper zum Vereinigen mit dem Unterteil.
+    Bei Befestigung mit Mutter: Bohrung durch Bolzen und Rückwand, Sechskanttasche von der Rückseite."""
     _, loch, tiefe, d = BEFESTIGUNGEN[pl["befestigung"]]
     _, _, rel = platine_geometrie(pl)
     cx, cy = B / 2 + pl["dx"], H / 2 + pl["dy"]
@@ -1124,6 +1166,14 @@ def platine_bolzen(pl, B, H, boden):
         k = cq.Workplane("XY").add(cq.Solid.makeCylinder(d / 2, hb + 0.01, p))
         k = k.union(cq.Workplane("XY").add(cq.Solid.makeCone(d / 2 + BOLZEN_FUSS, d / 2, BOLZEN_FUSS, p)))
         koerper = k if koerper is None else koerper.union(k)
+    punkte = [(cx + x, cy + y) for x, y in rel]
+    if pl["befestigung"] in MUTTERN:
+        sw, mh = MUTTERN[pl["befestigung"]]
+        bohrung = (cq.Workplane("XY").workplane(offset=-1.0).pushPoints(punkte).circle(loch / 2)
+                   .extrude(boden + hb + 2.0))
+        tasche = (cq.Workplane("XY").workplane(offset=-1.0).pushPoints(punkte)
+                  .polygon(6, sw / math.cos(math.radians(30))).extrude(mh + 1.0))
+        return koerper, bohrung.union(tasche)
     bohr_tiefe = min(tiefe + 0.5, hb + boden - BOLZEN_RESTBODEN)
     bohrung = (cq.Workplane("XY").workplane(offset=boden + hb - bohr_tiefe)
                .pushPoints([(cx + x, cy + y) for x, y in rel]).circle(loch / 2).extrude(bohr_tiefe + 1))

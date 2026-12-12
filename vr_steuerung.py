@@ -280,6 +280,8 @@ class VRSteuerung(QtCore.QObject):
             self._planen(c)
         elif cmd == "planen_aktion":
             self._planen_aktion(c.get("name", ""))
+        elif cmd == "platte_deckend":                   # Wahl merken: gilt beim nächsten Start der VR-Ansicht
+            self.a.settings.setValue("vr_platte_deckend", "true" if c.get("an") else "false")
         elif cmd == "farbprofil":
             import farben
             if c.get("name") in farben.namen():

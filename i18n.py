@@ -432,6 +432,26 @@ EN = {
     "Verbinder + Verriegelung anzeigen": "Show connectors + locks",
     "Datei": "File",
     "Speichern …": "Save …",
+    "Projekt speichern …": "Save project …",
+    "Weiß": "White",
+    "Lochplatte:": "Pegboard:",
+    "Durchsichtig": "See-through",
+    "Deckend": "Opaque",
+    "X: Lochplatte durchsichtig / deckend / aus": "X: pegboard see-through / opaque / off",
+    "Schwarz": "Black",
+    "Holz": "Wood",
+    "Farbe der IKEA-Platte „{n}“ einsetzen": "Use the colour of the IKEA board \"{n}\"",
+    "Projekt laden …": "Open project …",
+    "Nur Anordnung speichern …": "Save arrangement only …",
+    "Nur Anordnung laden …": "Load arrangement only …",
+    "Projekt speichern": "Save project",
+    "Projekt laden": "Open project",
+    "Skadis-Projekt (*.skadis)": "Skadis project (*.skadis)",
+    "Projekt gespeichert: ": "Project saved: ",
+    "Projekt geladen: ": "Project loaded: ",
+    "Kein Skadis-Projekt": "Not a Skadis project",
+    "Speichert alles: Anordnung, Plan, Zeichnung, Teil-Editor, Farbprofile und alle Einstellungen":
+        "Saves everything: arrangement, plan, drawing, part editor, colour profiles and all settings",
     "Laden …": "Load …",
     "Stückliste …": "Parts list …",
     "Alle Teile als STEP …": "All parts as STEP …",
@@ -538,17 +558,13 @@ EN = {
     "Lage der Platinenmitte relativ zur Gehäusemitte (+ = oben)":
         "Position of the PCB centre relative to the enclosure centre (+ = up)",
     "Höhe der Abstandsbolzen über der Rückwand": "Height of the standoffs above the back wall",
-    "Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben) oder Kernloch für eine "
-    "selbstschneidende Schraube":
-        "Hole in the standoffs: heat-set insert (pressed in with a soldering iron) or pilot hole for a "
-        "self-tapping screw",
     "Höchstes Bauteil über der Platine – wird gegen den Deckel geprüft":
         "Tallest component above the PCB – checked against the lid",
     "Freie Lage suchen": "Find free position",
-    "Sucht die Lage, an der die Platine passt und die wenigsten Verbinder entfallen\n(bei Gleichstand die "
-    "nächstgelegene).":
-        "Finds the position where the PCB fits and the fewest connectors are left out\n(the nearest one if several "
-        "are equal).",
+    "Setzt die Platine möglichst mittig ins Gehäuse – so nah an die Mitte, wie sie\nneben Wände, Rastzungen und "
+    "Verbinder passt.":
+        "Places the PCB as centred in the enclosure as possible – as close to the centre as it\nfits beside walls, "
+        "lid tongues and connectors.",
     "Vorlage:": "Template:",
     "Platine (B × H):": "PCB (W × H):",
     "Lochabstand (X × Y):": "Hole spacing (X × Y):",
@@ -570,6 +586,20 @@ EN = {
     "Lochraster 150 × 90 mm": "Perfboard 150 × 90 mm",
     "M2 Gewindeeinsatz (einschmelzen)": "M2 heat-set insert",
     "M2 Schraube, selbstschneidend": "M2 screw, self-tapping",
+    "M2 Schraube + Sechskantmutter (Rückseite)": "M2 screw + hex nut (back side)",
+    "Keine Platine": "No circuit board",
+    "Gewähltes Teil als STEP …": "Selected part as STEP …",
+    "Gewähltes Teil als STEP": "Selected part as STEP",
+    "Das angeklickte Teil als STEP speichern: Unterteil und Deckel (Deckel in Drucklage)":
+        "Save the clicked part as STEP: base and lid (lid in print orientation)",
+    "Erst ein Teil anklicken (in der Ansicht oder in der Teileliste).":
+        "Click a part first (in the view or in the parts list).",
+    "Das Teil wird noch berechnet – bitte kurz warten.": "The part is still being computed – please wait a moment.",
+    "Dieses Teil lässt sich so nicht erzeugen:": "This part cannot be generated like this:",
+    "Rückwand auf {m} mm angehoben – Platz für die Muttern in der Rückseite.":
+        "Back wall raised to {m} mm – room for the nuts in the back.",
+    "Bohrung in den Bolzen: Gewindeeinsatz zum Einschmelzen (mit dem Lötkolben), Kernloch für eine selbstschneidende Schraube oder Durchgangsloch mit Sechskantmutter, die von der Rückseite eingelassen wird (Rückwand wird dafür dicker)":
+        "Hole in the standoffs: heat-set insert (melted in with a soldering iron), pilot hole for a self-tapping screw or through hole with a hex nut recessed from the back (the back wall gets thicker for it)",
 # --- VR-Ansicht (vr_ansicht.py) -----------------------------------------------------------
     "VR-Ansicht (Spiegel, linkes Auge) – {name}": "VR view (mirror, left eye) – {name}",
     "Maßstab {scale}": "Scale {scale}",
@@ -644,11 +674,11 @@ EN = {
     "Mit „Löschen“ entfernt ein Klick die Strecke bzw. das Gehäuse unter dem Laser.":
         "With “Delete”, a click removes the segment or enclosure under the laser.",
     "Abstandsbolzen auf der Rückwand der gezeichneten Gehäuse, auf die eine Platine geschraubt wird.\nDie Lage "
-    "sucht das Programm selbst: möglichst mittig, ohne Wände und Rastzungen, mit möglichst wenigen wegfallenden "
-    "Verbindern.\nGilt für alle Gehäuse dieses Plans.":
+    "sucht das Programm selbst: möglichst mittig, ohne Wände und Rastzungen.\n„Keine Platine“ = Gehäuse ohne "
+    "Bolzen. Gilt für alle Gehäuse dieses Plans.":
         "Standoffs on the back wall of the drawn enclosures for screwing on a circuit board.\nThe program finds the "
-        "position itself: as central as possible, clear of walls and snap tongues, with as few connectors dropped "
-        "as possible.\nApplies to all enclosures in this plan.",
+        "position itself: as central as possible, clear of walls and snap tongues.\n“No circuit board” = "
+        "enclosures without standoffs. Applies to all enclosures in this plan.",
     "Hintergrund oben": "Background top",
     "Name des Profils:": "Profile name:",
     "Profil „{n}“ löschen?": "Delete profile “{n}”?",
